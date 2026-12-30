@@ -1,0 +1,11 @@
+menu "delta-visca-ip-gateway"
+
+  choice DS_FIRMWARE_SEL
+    prompt "Firmware selection"
+    default DS_FIRMWARE_VISCA_ESP_V11_ETHERNET
+
+    config DS_FIRMWARE_VISCA_ESP_V11_ETHERNET
+      bool "visca-esp v1.1 Ethernet"
+  endchoice
+
+endmenu

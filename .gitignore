@@ -1,0 +1,7 @@
+build
+sdkconfig
+sdkconfig.old
+.vscode
+managed_components
+# flash dumps contain the device configuration
+/backup

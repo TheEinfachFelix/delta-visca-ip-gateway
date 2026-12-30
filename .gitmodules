@@ -1,0 +1,39 @@
+[submodule "components/dcfg"]
+	path = components/dcfg
+	url = https://git.ccmob.net/delta/idf/dcfg.git
+[submodule "components/dcli"]
+	path = components/dcli
+	url = https://git.ccmob.net/delta/idf/dcli.git
+[submodule "components/dconfig"]
+	path = components/dconfig
+	url = https://git.ccmob.net/delta/idf/dconfig.git
+[submodule "components/debug"]
+	path = components/debug
+	url = https://git.ccmob.net/delta/idf/debug.git
+[submodule "components/dev"]
+	path = components/dev
+	url = https://git.ccmob.net/delta/idf/dev.git
+[submodule "components/devices"]
+	path = components/devices
+	url = https://git.ccmob.net/delta/idf/devices.git
+[submodule "components/dlib"]
+	path = components/dlib
+	url = https://git.ccmob.net/delta/idf/dlib.git
+[submodule "components/eth"]
+	path = components/eth
+	url = https://git.ccmob.net/delta/idf/eth.git
+[submodule "components/event"]
+	path = components/event
+	url = https://git.ccmob.net/delta/idf/event.git
+[submodule "components/hardware"]
+	path = components/hardware
+	url = https://git.ccmob.net/delta/idf/hardware.git
+[submodule "components/neo"]
+	path = components/neo
+	url = https://git.ccmob.net/delta/idf/neo.git
+[submodule "components/network"]
+	path = components/network
+	url = https://git.ccmob.net/delta/idf/network.git
+[submodule "components/stack"]
+	path = components/stack
+	url = https://git.ccmob.net/delta/idf/stack.git
