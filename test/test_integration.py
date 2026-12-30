@@ -164,7 +164,7 @@ def soak(c):
         for op in "0400", "0439", "0435", "0443", "0438", "044b":
             n += 1
             if c.ask("8109" + op + "ff", 2) is None: missing.append((time.strftime("%X"), op, "lost"))
-        if random.random() < 0.3: c.do(random.choice(["060103030303", "040700", "7e010a0003", "040800"]))
+        if random.random() < 0.3: c.do(random.choice(["060103030303", "040700", "7e010a0003", "043802"]))
         time.sleep(max(0, random.uniform(0.2, 1)))
     c.do("7e010a0003")
     if missing: raise Failed(f"{len(missing)} of {n} inquiries unanswered: {missing[:5]}")

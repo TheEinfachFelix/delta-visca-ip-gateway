@@ -36,8 +36,7 @@ Adressbyte `81` und Ende `ff` sind weggelassen.
 | Fokus direkt | `01 04 48`, Wert 0000–c000 | auf 4096–4672, Richtung an der Kamera prüfen |
 | Weißabgleich manuell | `01 04 35 05` | `01 04 35 06`, hält die aktuelle Farbe fest |
 | Einmal-Weißabgleich | `01 04 35 03`, `01 04 10 05` | Automatik, bis sie sich 2,5 s nicht ändert (max. 20 s), dann festhalten |
-| Weißabgleich-Regler (Rot) | `01 04 43`, Wert 00–ff (hex), Schritte `01 04 03` | 32 Stufen, 0 (warm) bis 31 (kalt), siehe unten |
-| Tint-Regler (vermutlich Blau) | `01 04 44`, Schritte `01 04 04` | nur gemerkt, die Kamera hat kein Tint |
+| Weißabgleich-Regler (Rot) | `01 04 43`, Wert 00–ff (hex), Schritte `01 04 03` | 32 Stufen, 0 (warm) bis 31 (kalt). Änderung um 1 = ein Klick = eine Stufe |
 | Home | `01 06 04` | `01 06 05` |
 | Preset abrufen | `01 04 3f 02 0p` | gespeicherte Position mit `01 06 20` (PTZF) anfahren |
 | Preset speichern | nicht im Mitschnitt, bei Sony `01 04 3f 01 0p` | Position abfragen und im ESP ablegen |
@@ -53,14 +52,22 @@ schickt dann Tastencodes ungefragt über die serielle Leitung.
 - Zur Kamera: WB-Tabelle `04 75` (für Rot `04 43`), Power `04 00`, AE `04 39`, WB `04 35`, Fokusmodus `04 38`, Fokus `04 48`,
   Zoom `04 47`, Position `06 12`, Gegenlicht `04 33`, Spiegeln `04 61`, Flip `04 66`.
 - Rückwärts umrechnen: Fokus `04 48` und WB `04 35` (06 → 05).
-- Aus dem Speicher des Gateways: Blau `04 44`, Blende `04 4b`, Gain `04 4c`, IR `06 08`. Dafür hat die
+- Aus dem Speicher des Gateways: Blende `04 4b`, Gain `04 4c`, IR `06 08`. Dafür hat die
   Kamera keine passende Abfrage. Nach dem Einschalten ist der Wert unbekannt, bis er gesetzt wird.
+- Tally `7e 01 0a`: Zustand der Call-LED `01 33 01`.
 - Alles andere: `90 60 02 ff`. Middle Control graut die Funktion dann aus.
 
 ## Nicht unterstützt
 
-Menü (`01 06 06 ..`) und
-`01 7e 01 02 00 01`: ablehnen.
+Tint (Blauanteil `04 44`, `04 04`; die Kamera hat dafür nichts), Menü (`01 06 06 ..`) und `01 7e 01 02 00 01`: ablehnen.
+
+## Zuverlässigkeit
+
+- Alle wartenden Nachrichten kommen in eine Warteschlange je Kamera. Von mehreren Tempo- oder Reglerbefehlen derselben Art
+  wird nur der letzte ausgeführt, beantwortet werden alle. Ein Stopp geht so auch bei schnellen Eingaben nicht verloren.
+- Beantwortet die Kamera einen Befehl nicht, wird er einmal wiederholt. Nach drei Fehlversuchen gilt sie als getrennt, das
+  Gateway schweigt dann und sucht sie weiter.
+- Hängt das Gateway, startet ein Watchdog das Board nach 15 s neu. Ein Neustart dauert rund 4 s.
 
 ## Lücken
 
@@ -87,9 +94,8 @@ Menü (`01 06 06 ..`) und
   Testszene aber nichts Sichtbares. Fokus-Direktfahrten belegen die Kamera bis zu 1,3 s.
 - **Weißabgleich** (Software S01718-4.0): Die Kamera hat 32 Stufen, 0 (warm) bis 31 (kalt). `04 75` nimmt die halbe Nummer
   an und meldet die ganze, direkt setzen lassen sich also nur gerade Stufen (und 31 mit dem Wert 16). Ungerade erreicht das
-  Gateway über die Automatik: Sie macht ihren ersten Schritt rund 60 ms nach dem Einschalten, `04 35 06` hält ihn fest. Das
-  passiert erst, wenn der Regler 150 ms ruht, und wird geprüft und nötigenfalls wiederholt. Sonst wandert die Automatik etwa
-  zwei Stufen pro Sekunde. Middle Control ändert Rot pro Klick um 1 von 255, eine Stufe sind also rund 8 Klicks.
+  Gateway über die Automatik: Sie wandert in festem Takt etwa zwei Stufen pro Sekunde, `04 35 06` hält sie an. Das passiert
+  erst, wenn der Regler 150 ms ruht, dauert meist unter 0,7 s und wird geprüft und nötigenfalls wiederholt.
+- **Flip** beantwortet die Kamera erst nach mehr als 0,6 s.
 - **Gamma** (`04 51`, `04 52`, nicht eingebaut): gerade Nummern sehen aus wie die Automatik, ungerade hellen die Schatten auf.
-- Vier Kameras gleichzeitig, je fünf Abfragen pro Sekunde: 960 Antworten, keine verloren.
-- Ungeprüft: Tally-LED.
+- Tally: Die Kamera meldet die Call-LED nach `01 33 01 01/00` als an/aus. Ob man sie gut sieht, ist nicht geprüft.

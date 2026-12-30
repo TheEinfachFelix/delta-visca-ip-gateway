@@ -332,6 +332,33 @@ int main() {
     expect("quiet", r.bus.sent, "");
     r.bus.model = std::ref(camera);
 
+    // disturbed just when it shall go back to manual: must not stay in automatic
+    int lost    = 0;
+    r.bus.model = [&](const std::string& f) {
+      return f == "81 01 04 35 06 ff" && lost > 0 && lost-- ? "none" : camera(f);
+    };
+    for (int count : {1, 2, 3, 4}) {
+      set(0);
+      set(140);
+      lost = count;
+      wait(12000);
+      r.run("81 09 04 00 ff"); // finds the camera again if it was given up
+      wait(12000);
+      expect("disturbed", state(), "14 manual");
+      set(132);
+      lost = 0;
+      wait(5000);
+      lost = count;
+      set(255);
+      set(132);
+      wait(12000);
+      r.run("81 09 04 00 ff");
+      wait(12000);
+      expect("disturbed at an odd level", state(), "15 manual");
+      lost = 0;
+    }
+    r.bus.model = std::ref(camera);
+
     // the user switches to automatic before the odd level is reached
     set(214);
     r.run("81 01 04 35 00 ff");
