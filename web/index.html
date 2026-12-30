@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VISCA-over-IP-Gateway aufspielen</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d5dae0, #3a424c); --accent: light-dark(#0b62c4, #6fb0ff); }
+  body { font: 1rem/1.55 system-ui, sans-serif; max-width: 42rem; margin: 0 auto; padding: 2rem 1.25rem 4rem;
+         background: light-dark(#fff, #14181d); color: light-dark(#1b2127, #e4e8ec); }
+  h1 { font-size: 1.7rem; line-height: 1.2; margin: 0 0 .5rem; }
+  h2 { font-size: 1.15rem; margin: 2.25rem 0 .5rem; }
+  a { color: var(--accent); }
+  li { margin: .35rem 0; }
+  pre, code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; }
+  pre { border: 1px solid var(--line); border-radius: 6px; padding: .75rem 1rem; overflow-x: auto; }
+  button { font: inherit; font-weight: 600; padding: .7rem 1.4rem; border: 0; border-radius: 6px; cursor: pointer;
+           background: light-dark(#0b62c4, #6fb0ff); color: light-dark(#fff, #10151a); }
+  button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  .install { border: 1px solid var(--line); border-radius: 8px; padding: 1.25rem; margin: 1.5rem 0; }
+  .install p { margin: .75rem 0 0; }
+</style>
+</head>
+<body>
+<h1>VISCA-over-IP-Gateway aufspielen</h1>
+<p>Firmware für die Platine <em>visca-esp v1.1</em>. Sie macht aus bis zu vier Cisco/Tandberg-PrecisionHD-Kameras
+VISCA-over-IP-Kameras, z.&nbsp;B. für Middle Control.</p>
+
+<div class="install">
+  <esp-web-install-button manifest="manifest.json">
+    <button slot="activate">Verbinden und aufspielen</button>
+    <span slot="unsupported">Dieser Browser kann nicht auf USB-Geräte zugreifen. Bitte Chrome, Edge oder Firefox auf einem
+    Computer verwenden.</span>
+    <span slot="not-allowed">Die Seite muss über https geöffnet werden.</span>
+  </esp-web-install-button>
+  <p>Version @VERSION@</p>
+</div>
+
+<h2>Aufspielen</h2>
+<ol>
+  <li>Die Platine per USB mit dem Computer verbinden.</li>
+  <li>Auf <strong>Verbinden und aufspielen</strong> klicken und den Anschluss der Platine auswählen.</li>
+  <li><strong>Install</strong> wählen. Bei einem Update <strong>„Erase device“ nicht ankreuzen</strong>, sonst gehen
+      die Adressen und gespeicherten Presets verloren.</li>
+</ol>
+<p>Erscheint kein Anschluss, fehlt meist der Treiber für den USB-Baustein, oder ein anderes Programm benutzt den Anschluss.</p>
+
+<h2>Adressen einstellen</h2>
+<p>Nur beim ersten Mal nötig. Danach verbinden, <strong>Logs &amp; Console</strong> öffnen und die Adresse von Kamera 1
+eingeben. Die Kameras 2 bis 4 bekommen die drei folgenden Adressen.</p>
+<pre>config set visca:ip:base 192.168.178.201 -s
+restart</pre>
+<p>Die vier Adressen müssen zum eigenen Netz passen, frei sein und außerhalb des DHCP-Bereichs liegen. Der Port ist 52381
+(UDP).</p>
+
+<p><a href="https://github.com/TheEinfachFelix/delta-visca-ip-gateway">Quellcode und Anleitung auf GitHub</a></p>
+</body>
+</html>

@@ -4,6 +4,11 @@ Firmware für die Platine *visca-esp v1.1* (ESP32, Ethernet, vier RS-232-Ports).
 Cisco/Tandberg-PrecisionHD-Kameras (TTC8-02 und ähnliche) VISCA-over-IP-Kameras, z. B. für Middle Control.
 Ein MQTT-Broker oder ein Bridge-Skript ist nicht nötig.
 
+## Aufspielen
+
+Am einfachsten im Browser (Chrome, Edge, Firefox): <https://theeinfachfelix.github.io/delta-visca-ip-gateway/>. Adressen und
+Presets bleiben bei einem Update erhalten, solange „Erase device“ nicht angekreuzt ist.
+
 ## Adressen
 
 Jeder Port hat eine eigene IP-Adresse, UDP-Port 52381. Die Adresse von Kamera 1 wird über die serielle Konsole
@@ -30,6 +35,7 @@ ESP-IDF 6.1.1 auf Linux oder WSL:
 - `test/test_device.py 192.168.178.201`: Board und Kameras über das Netzwerk, bewegt nichts
 - `test/test_integration.py 192.168.178.201`: alle Funktionen auf allen Kameras gleichzeitig, mit kleinen Bewegungen und
   Rückkehr zur Ausgangsposition. `--seconds 600` hängt einen Dauertest an
+- `tools/publish_web.sh`: stellt die gebaute Firmware auf die Seite zum Aufspielen (Branch `gh-pages`)
 - `tools/visca_sim.py`: simulierte Kamera für Tests mit Middle Control
 
 ## Aufbau
