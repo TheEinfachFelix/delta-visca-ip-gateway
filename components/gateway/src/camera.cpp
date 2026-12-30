@@ -33,13 +33,13 @@ namespace gateway {
   // Measured: 4096 is closed, black up to about 4114, 4146 is fully open. The manual only says 0 to 50. Values below
   // 4096 close the iris as well.
   constexpr Range iris_controller{0x05, 0x19}, iris_camera{4112, 4146};
-  // The camera has no red and blue gain but 32 white balance levels from warm to cold. Red selects them. Blue, which
-  // Middle Control shows as tint, is rejected so that it is not offered.
-  constexpr Range wb_gain{0, 255}, wb_levels{0, 31};
-  // A click on plus or minus changes red by one. It shall change the colours, so it moves by a whole level. The same small
+  // The camera has neither colour temperature nor red and blue gain but 32 white balance levels from warm to cold. Middle
+  // Control uses the colour temperature for them. Without it, it needs blue gain as well, which it shows as tint and the
+  // camera does not have.
+  constexpr Range wb_levels{0, 31};
+  // A click on plus or minus changes the value by one. It shall change the colours, so it moves by a whole level. The same small
   // steps in quick succession come from dragging the slider.
   constexpr uint32_t wb_click_time = 80;
-  constexpr int32_t wb_small_step  = 8;
   constexpr Range gain_controller{0x01, 0x0D}, gain_camera{15, 36}; // measured, the manual says 12 to 21
   constexpr Range focus_controller{0x0000, 0xC000}, focus_camera{4096, 4672};
 
@@ -127,7 +127,8 @@ namespace gateway {
     send({0x01, 0x06, 0x09, 0x03});
     send({0x01, 0x06, 0x08, 0x03});
     _ir_rx    = 0x03;
-    _wb_level = _wb_received = _wb_reported = -1;
+    _wb_level     = -1;
+    _red.received = _red.reported = _temperature.received = _temperature.reported = -1;
     _last_answers.clear();
     _preset_to_save.reset();
     _known_answers = 0;
@@ -250,16 +251,14 @@ namespace gateway {
         reply(*answer);
       return;
     }
-    if (op == Bytes{0x04, 0x43}) { // red gain
-      if (!read_wb_level() && !_moving)
+    if (op == Bytes{0x04, 0x43} || op == Bytes{0x04, 0x20}) { // red gain, colour temperature
+      if (!read_wb_level() && !_online)
         return;
-      // the value set last, unless the camera is at another level, e.g. by its automatic
-      auto red = _wb_red;
-      if (!_wb_refine && _wb_level >= 0 && map(wb_gain.max - red, wb_gain, wb_levels) != _wb_level)
-        red = wb_gain.max - map(_wb_level, wb_levels, wb_gain);
+      bool red = op[1] == 0x43;
       Bytes answer{0x90, 0x50};
-      append_nibbles(answer, red);
-      _wb_reported = red;
+      append_nibbles(answer, read_wb_slider(red ? _red : _temperature));
+      if (!red)
+        answer.erase(answer.begin() + 2, answer.begin() + 4); // only two digits
       answer.push_back(0xFF);
       return reply(answer);
     }
@@ -270,7 +269,8 @@ namespace gateway {
     auto answer = inquire(op);
     if (!answer) {
       auto last = _last_answers.find(op);
-      if (_moving && last != _last_answers.end())
+      // also if the camera has missed a single inquiry. If it stays silent it is soon taken for offline
+      if (_online && last != _last_answers.end())
         reply(last->second);
       return;
     }
@@ -303,19 +303,16 @@ namespace gateway {
     _wb_target       = level;
     _wb_target_start = _clock();
     _wb_tries        = 0;
-    _wb_refine       = level % 2 && level != wb_levels.max;
     _wb_from_above   = false;
     auto answer      = send_wb_level(level);
-    if (answer && (*answer)[1] >> 4 == 5)
-      _wb_level = _wb_refine ? level - 1 : level;
-    else
-      _wb_refine = false;
+    _wb_refine       = answer && (*answer)[1] >> 4 == 5;
     return answer;
   }
 
   void Camera::forget_wb() {
     _one_push_wb = _wb_refine = _wb_released = false;
-    _wb_received = _wb_reported = -1;
+    _wb_level    = -1; // the automatic changes it
+    _red.received = _red.reported = _temperature.received = _temperature.reported = -1;
   }
 
   int Camera::wb_level() {
@@ -325,36 +322,49 @@ namespace gateway {
   }
 
   std::optional<Bytes> Camera::step_wb(int levels) {
-    auto level = std::clamp(wb_level() + levels, int(wb_levels.min), int(wb_levels.max));
-    _wb_red    = wb_gain.max - map(level, wb_levels, wb_gain);
-    return set_wb_level(level);
+    return set_wb_level(std::clamp(wb_level() + levels, int(wb_levels.min), int(wb_levels.max)));
+  }
+
+  static int32_t to_level(int value, int max) {
+    return map(max - value, {0, max}, wb_levels);
+  }
+
+  // the value set last, unless the camera is at another level, e.g. by a click or its automatic
+  int Camera::read_wb_slider(WbSlider& slider) {
+    auto level = wb_level();
+    if (to_level(slider.value, slider.max) != level)
+      slider.value = slider.max - map(level, wb_levels, {0, slider.max});
+    return slider.reported = slider.value;
   }
 
   /**
-   * Red gain as sent by the controller. It counts on from the value it has read or, until it reads again, from the one
-   * it has sent. Our value can differ from the latter because a click moves it by a whole level.
+   * The controller counts on from the value it has read or, until it reads again, from the one it has sent. Our value can
+   * differ from the latter because a click moves it by a whole level.
    */
-  std::optional<Bytes> Camera::set_red(int value) {
-    auto last    = _wb_reported >= 0 ? _wb_reported : _wb_received;
-    auto change  = last < 0 ? 0 : value - last;
-    if (std::abs(change) != 1 && _wb_received >= 0 && std::abs(value - _wb_received) == 1)
-      change = value - _wb_received; // the controller did not take over what it has read
-    bool click   = std::abs(change) == 1 && _clock() - _wb_received_at >= wb_click_time;
-    bool repeats = _wb_reported < 0 && value == _wb_received;
+  std::optional<Bytes> Camera::set_wb_slider(WbSlider& slider, int value) {
+    value       = std::clamp(value, 0, slider.max);
+    auto last   = slider.reported >= 0 ? slider.reported : slider.received;
+    auto change = last < 0 ? 0 : value - last;
+    if (std::abs(change) != 1 && slider.received >= 0 && std::abs(value - slider.received) == 1)
+      change = value - slider.received; // the controller did not take over what it has read
+    bool click   = std::abs(change) == 1 && _clock() - slider.received_at >= wb_click_time;
+    bool repeats = slider.reported < 0 && value == slider.received;
 
-    _wb_received    = value;
-    _wb_received_at = _clock();
-    _wb_reported    = -1;
-
+    slider.received    = value;
+    slider.received_at = _clock();
     if (repeats)
       return Bytes{0x90, 0x50, 0xFF};
-    if (value != wb_gain.min && value != wb_gain.max && change != 0 && std::abs(change) <= wb_small_step) {
-      if (click)
-        return step_wb(-change); // more red is warmer
-      value = std::clamp(_wb_red + change, int(wb_gain.min), int(wb_gain.max));
+
+    if (value != 0 && value != slider.max && change != 0 && std::abs(change) <= slider.small_step) {
+      if (click) {
+        slider.reported = -1;
+        return step_wb(-change); // a higher value is warmer
+      }
+      value = std::clamp(read_wb_slider(slider) + change, 0, slider.max);
     }
-    _wb_red = value;
-    return set_wb_level(map(wb_gain.max - value, wb_gain, wb_levels));
+    slider.reported = -1;
+    slider.value    = value;
+    return set_wb_level(to_level(value, slider.max));
   }
 
   // in automatic mode this is the level the camera has chosen
@@ -367,12 +377,15 @@ namespace gateway {
   }
 
   /**
-   * Reaches an odd level: the automatic moves by single levels, about two per second, and going back to manual keeps where
+   * Makes sure that the level is reached. Even ones only have to be checked: shortly after the change to manual the camera
+   * may return to the level it had before. Odd ones cannot be set: the automatic moves by single levels, about two per second, and going back to manual keeps where
    * it is. Which way it moves depends on the picture, so this starts from the level below or above. Called until it is
    * done, usually for less than half a second.
    */
   void Camera::refine_wb() {
     auto start = _wb_from_above ? _wb_target + 1 : _wb_target - 1;
+
+    bool settable = _wb_target % 2 == 0 || _wb_target == wb_levels.max;
 
     if (!_wb_released) {
       auto mode = inquire({0x04, 0x35});
@@ -380,6 +393,15 @@ namespace gateway {
         return;
       if ((*mode)[2] != 0x06) { // the user has chosen automatic
         _wb_refine = false;
+        return;
+      }
+      if (settable) {
+        if (!read_wb_level())
+          return;
+        _wb_refine       = _wb_level != _wb_target && ++_wb_tries < wb_max_tries;
+        _wb_target_start = _clock();
+        if (_wb_refine)
+          send_wb_level(_wb_target);
         return;
       }
       send_wb_level(start);
@@ -390,22 +412,22 @@ namespace gateway {
     }
 
     bool waited = _clock() - _wb_released_start >= wb_step_limit;
-    if (_wb_refine && !waited && (!read_wb_level() || _wb_level == start))
+    if (_wb_refine && !settable && !waited && (!read_wb_level() || _wb_level == start))
       return;
     if (!send({0x01, 0x04, 0x35, 0x06})) // must not stay in automatic, try again
       return;
-    _wb_released = false;
+    _wb_released     = false;
+    _wb_target_start = _clock(); // the next try has to wait, see above
 
-    if (!_wb_refine) { // a new even level was chosen meanwhile, but could not be set
+    if (!_wb_refine || settable) { // a new level was chosen meanwhile
       send_wb_level(_wb_target);
       return;
     }
     if (!read_wb_level() || _wb_level == _wb_target) {
       _wb_refine = _wb_level != _wb_target;
     } else if (++_wb_tries >= wb_max_tries) {
-      _wb_refine = false;
-      if (send_wb_level(_wb_target))
-        _wb_level = _wb_target - 1;
+      _wb_target--; // the level below can be set
+      _wb_tries = 0;
     } else if (_wb_from_above ? _wb_level >= start : _wb_level <= start) {
       _wb_from_above = !_wb_from_above;
     }
@@ -413,17 +435,18 @@ namespace gateway {
 
   // handles everything about manual white balance, returns false if op is something else
   bool Camera::white_balance(const Bytes& op, const Reply& reply) {
-    bool manual   = op == Bytes{0x04, 0x35, 0x05};
+    bool manual   = op == Bytes{0x04, 0x35, 0x05} || op == Bytes{0x04, 0x35, 0x20}; // red and blue, colour temperature
     bool one_push = op == Bytes{0x04, 0x35, 0x03} || op == Bytes{0x04, 0x10, 0x05};
     bool gain     = op.size() == 6 && starts_with(op, {0x04, 0x43});
     bool step     = op.size() == 3 && starts_with(op, {0x04, 0x03}) && op[2] <= 0x03 && op[2] != 0x01;
-    if (!manual && !one_push && !gain && !step)
+    bool kelvin   = op.size() == 4 && starts_with(op, {0x04, 0x20});
+    if (!manual && !one_push && !gain && !step && !kelvin)
       return false;
 
     reply({0x90, 0x41, 0xFF});
     std::optional<Bytes> answer;
-    if (!gain)
-      _wb_received = _wb_reported = -1;
+    if (!gain && !kelvin)
+      _red.received = _red.reported = _temperature.received = _temperature.reported = -1;
     _one_push_wb = one_push;
     if (one_push) {
       // tick() keeps what the automatic has found once it has settled
@@ -431,10 +454,13 @@ namespace gateway {
       _wb_refine = _wb_released = false;
       answer = send({0x01, 0x04, 0x35, 0x00});
     } else if (manual) {
+      if (!_wb_refine)
+        _wb_level = -1; // may be from before the automatic
       // keeps the current level. While an odd one is being reached it is manual already
       answer = _wb_refine || _wb_released ? Bytes{0x90, 0x50, 0xFF} : send({0x01, 0x04, 0x35, 0x06});
     } else {
-      answer = gain ? set_red(std::clamp(from_nibbles(&op[2]), wb_gain.min, wb_gain.max))
+      answer = gain     ? set_wb_slider(_red, from_nibbles(&op[2]))
+               : kelvin ? set_wb_slider(_temperature, (op[2] & 0xF) << 4 | (op[3] & 0xF))
                : op[2] == 0x00 ? step_wb(16 - wb_level())
                                : step_wb(op[2] == 0x02 ? -1 : 1);
     }

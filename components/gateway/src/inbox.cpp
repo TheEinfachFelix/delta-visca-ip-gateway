@@ -23,9 +23,9 @@ namespace gateway {
   }
 
   // A later command may only overtake those that have nothing to do with it. Zoom and focus positions are missing here
-  // because they belong together with the speed commands. Red gain is not replaceable, every step of it counts.
+  // because they belong together with the speed commands. The white balance is not replaceable, every step of it counts.
   static bool is_independent(uint16_t op) {
-    for (auto o : {0x0601, 0x0407, 0x0408, 0x044B, 0x044C, 0x0443})
+    for (auto o : {0x0601, 0x0407, 0x0408, 0x044B, 0x044C, 0x0443, 0x0420})
       if (op == o)
         return true;
     return false;

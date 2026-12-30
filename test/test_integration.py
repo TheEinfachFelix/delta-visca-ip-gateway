@@ -86,6 +86,15 @@ def white_balance(c):
     c.do("043500"); time.sleep(0.5)
     expect("automatic", c.get("0435"), b"\x00")
 
+def colour_temperature(c):
+    """the way Middle Control uses: clicks from cold to warm and back"""
+    kelvin = lambda: (lambda d: d[0] << 4 | d[1])(c.get("0420"))
+    c.do("043505"); c.do("04200000"); value = kelvin(); expect("coldest", value, 0); seen = 0
+    for step in [1] * 31 + [-1] * 31:
+        old = value; value += step
+        c.do(f"0420{value >> 4:02x}{value & 15:02x}"); time.sleep(0.2); value = kelvin(); seen += (value - old) * step > 0
+    expect("steps", (seen, value), (62, 0)); c.do("043500")
+
 def one_push_white_balance(c):
     c.do("043503"); eventually("kept", lambda: expect("one push mode", c.get("0435"), b"\x05"), 25); c.do("043500")
 
@@ -100,6 +109,7 @@ def exposure(c):
     expect("automatic", c.get("0439"), b"\x00"); expect("iris open", c.number_of("044b"), [0x19])
 
 def switches(c):
+    c.do("043900") # backlight needs the automatic
     for op in "0433", "0461", "0466":
         old = c.get(op)
         for value in (5 - old[0], old[0]) if old[0] in (2, 3) else ():
@@ -116,6 +126,7 @@ def still(c, op):
     return eventually("still", check, 3)
 
 def zoom_focus_preset(c):
+    time.sleep(1.5)
     zoom = still(c, "0447"); c.do("043803"); focus = still(c, "0448")
     c.do("043f017f")
     try:
@@ -135,6 +146,7 @@ def back(c, start):
     eventually("back", lambda: near("position", c.number_of("0612"), start, 2))
 
 def pan_tilt(c):
+    time.sleep(1.5) # an iris from another test may still move, a start and stop meanwhile would cancel each other
     start = still(c, "0612")
     for go in "0203", "0301":
         c.do("06010303" + go); time.sleep(0.4); c.do("060103030303"); moved = still(c, "0612")
@@ -177,9 +189,10 @@ def white_balance_levels(c):
         c.do("0443" + nibbles(red)); time.sleep(3.5); expect("level", c.number_of("0443"), [red])
     c.do("043500")
 
-tests = [offered, tally, switches, exposure, zoom_focus_preset, pan_tilt, burst, white_balance, white_balance_levels, one_push_white_balance] + [soak] * (a.seconds > 0)
+tests = [offered, tally, switches, exposure, zoom_focus_preset, pan_tilt, burst, white_balance, white_balance_levels, colour_temperature, one_push_white_balance] + [soak] * (a.seconds > 0)
 
 def run(c):
+    exposure_mode, balance_mode, iris, gain = c.get("0439"), c.get("0435"), c.number_of("044b"), c.number_of("044c")
     order = tests[:]
     if a.seconds == 0: random.Random(c.number).shuffle(order) # the cameras do different things at the same time
     for test in order:
@@ -188,6 +201,10 @@ def run(c):
         except Failed as e: error = str(e)
         with lock:
             results.append(not error); print("FAILED" if error else "ok    ", f"camera {c.number} {test.__name__:24} {time.time() - start:5.1f} s ", error, flush=True)
+    try: # as the user had it
+        if exposure_mode == b"\x03": c.do("043903"); c.do("044b" + nibbles(iris[0])); c.do("044c" + nibbles(gain[0]))
+        if balance_mode == b"\x05": c.do("043505")
+    except Failed as e: print("could not restore", c.number, e)
     print(f"       camera {c.number}: {c.count} answers, slowest {c.slowest * 1000:.0f} ms", flush=True)
 
 tests = [t for t in tests if not a.only or t.__name__ in a.only.split(",")]

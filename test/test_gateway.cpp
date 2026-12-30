@@ -88,9 +88,15 @@ struct FakeBus : Bus {
 struct FakeWhiteBalance {
   int level = 21, wanted = 29;
   uint32_t steps = 0;
+  int kept = -1; // the level just before going back to manual, may win over one set right after it
+  uint32_t kept_at = 0;
   bool automatic = true;
 
+  bool stuck       = false;
+
   void move() {
+    if (stuck)
+      return;
     level += level < wanted ? 1 : level > wanted ? -1 : 0;
   }
   std::string operator()(const std::string& frame) {
@@ -99,10 +105,18 @@ struct FakeWhiteBalance {
         move();
     if (frame.starts_with("81 01 04 75")) {
       auto b = bytes(frame.c_str());
+      if (kept >= 0 && now - kept_at < 100) {
+        level = kept;
+        return "90 50 ff";
+      }
       level  = std::min(31, 2 * (b[6] << 4 | b[7]));
     } else if (frame == "81 01 04 35 00 ff") {
       automatic = true;
     } else if (frame == "81 01 04 35 06 ff") {
+      if (automatic) {
+        kept    = level;
+        kept_at = now;
+      }
       automatic = false;
     } else if (frame == "81 09 04 35 ff") {
       return automatic ? "90 50 00 ff" : "90 50 06 ff";
@@ -254,6 +268,7 @@ int main() {
     r.check("81 09 04 43 ff", "81 09 04 75 ff", "90 50 00 00 05 02 ff");
     r.check("81 01 04 43 00 00 0f 0f ff", "81 01 04 75 00 00 00 00 ff", done);
     r.check("81 01 04 43 00 00 00 00 ff", "81 01 04 75 00 00 01 00 ff", done);
+    wait(1000);
     expect("coldest", state(), "31 manual");
 
     // every level is reached, whichever way the automatic wants to go
@@ -322,15 +337,14 @@ int main() {
     r.check("81 01 04 03 00 ff", "81 01 04 75 00 00 00 08 ff", done);
 
     // the camera cannot leave an even level: give up, but in manual mode
-    r.bus.answers["81 09 04 75 ff"] = "90 50 00 00 00 04 ff";
-    r.bus.model = [&](const std::string& f) { return f == "81 09 04 75 ff" ? "" : camera(f); };
+    camera.stuck = true;
     set(214);
-    wait(12000);
+    wait(15000);
     expect("gave up", state(), "4 manual");
     r.bus.sent.clear();
     wait(3000);
     expect("quiet", r.bus.sent, "");
-    r.bus.model = std::ref(camera);
+    camera.stuck = false;
 
     // disturbed just when it shall go back to manual: must not stay in automatic
     int lost    = 0;
@@ -368,9 +382,47 @@ int main() {
     wait(3000);
     expect("automatic stays with a new value", camera.automatic ? "auto" : "manual", "auto");
 
+    // the automatic has moved on since the level was read last
+    r.run("81 01 04 35 05 ff");
+    r.run("81 01 04 20 00 00 ff");
+    wait(1000);
+    camera.wanted = 20;
+    r.run("81 01 04 35 00 ff");
+    now += 5000;
+    r.run("81 01 04 35 05 ff");
+    r.run("81 01 04 20 00 00 ff");
+    wait(1000);
+    expect("after automatic", state(), "31 manual");
+
     // blue would be shown as tint, which the camera does not have
     for (auto* message : {"81 09 04 44 ff", "81 01 04 44 00 00 02 0a ff", "81 01 04 04 02 ff"})
       r.check(message, "", rejected);
+
+    // colour temperature: the same levels, a click is a level, both ends are reached and the value follows
+    r.run("81 01 04 35 20 ff");
+    expect("manual", r.run("81 09 04 35 ff"), "90 50 05 ff");
+    r.check("81 01 04 20 00 00 ff", "81 01 04 75 00 00 01 00 ff", done);
+    r.check("81 09 04 20 ff", "81 09 04 75 ff", "90 50 00 00 ff");
+    for (bool reads : {true, false})
+      for (int i = 0, value = 0, level = 31; i < 70; i++) {
+        bool warmer = i < 35;
+        level       = std::clamp(level + (warmer ? -1 : 1), 0, 31);
+        if (reads) {
+          auto b = bytes(r.run("81 09 04 20 ff").c_str());
+          value  = b[2] << 4 | b[3];
+        }
+        value = std::clamp(value + (warmer ? 1 : -1), 0, 55);
+        char message[40];
+        snprintf(message, sizeof(message), "81 01 04 20 %02x %02x ff", value >> 4, value & 15);
+        expect("temperature", r.run(message), done);
+        wait(5000);
+        if (reads || i < 31)
+          expect("temperature level", state(), std::to_string(level) + " manual");
+        if (!reads && i == 31)
+          break;
+      }
+    r.check("81 01 04 20 03 07 ff", "", done); // already the warmest
+    expect("red follows", r.run("81 09 04 43 ff"), "90 50 00 00 0f 0f ff");
 
     // one push: wait until the automatic has settled
     r.bus.model = nullptr;
@@ -598,8 +650,8 @@ int main() {
     r.bus.connected = false;
     r.run("81 01 04 47 00 00 00 00 ff");
     now += 6000;
-    for (int i = 0; i < 3; i++)
-      expect("silent", r.run("81 09 04 39 ff"), "");
+    for (int i = 0; i < 3; i++) // single missing answers are bridged, but not a missing camera
+      expect("bridged", r.run("81 09 04 39 ff"), i < 2 ? "90 50 02 ff" : "");
     expect("offline", r.camera.is_online() ? "yes" : "no", "no");
   }
 
@@ -626,7 +678,7 @@ int main() {
     Rig r;
     r.bus.connected = false;
     for (int i = 0; i < 3; i++)
-      expect("silent", r.run("81 09 04 00 ff"), "");
+      expect("bridged", r.run("81 09 04 00 ff"), i < 2 ? "90 50 02 ff" : "");
     expect("offline", r.camera.is_online() ? "yes" : "no", "no");
     r.check("81 09 04 4c ff", "", ""); // cached values must not hide the failure
     r.bus.waited = 0;

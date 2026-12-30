@@ -86,10 +86,18 @@ namespace gateway {
     uint32_t _wb_change         = 0; // when the automatic last moved on
     uint32_t _wb_poll           = 0;
     int _wb_level               = -1; // last level read from the camera, 0 (warm) to 31 (cold)
-    int _wb_red                 = 128; // last value set, it is finer than the levels
-    int _wb_received            = -1;  // red as last sent by the controller
-    int _wb_reported            = -1;  // red as read by the controller since then
-    uint32_t _wb_received_at    = 0;
+
+    // a control for the white balance, from cold (0) to warm
+    struct WbSlider {
+      const int max;
+      const int small_step; // larger changes are absolute
+      int value            = max / 2; // it is finer than the levels
+      int received         = -1;      // as last sent by the controller
+      int reported         = -1;      // as read by the controller since then
+      uint32_t received_at = 0;
+    };
+    WbSlider _red{255, 8};
+    WbSlider _temperature{55, 2}; // 2500 K to 8000 K in steps of 100 K, as with other cameras
 
     // Odd levels cannot be set, see refine_wb(). This is done once the slider rests.
     bool _wb_refine           = false;
@@ -117,7 +125,8 @@ namespace gateway {
     bool white_balance(const Bytes& op, const Reply& reply);
     void forget_wb();
     int wb_level();
-    std::optional<Bytes> set_red(int value);
+    int read_wb_slider(WbSlider& slider);
+    std::optional<Bytes> set_wb_slider(WbSlider& slider, int value);
     std::optional<Bytes> step_wb(int levels);
     std::optional<Bytes> set_wb_level(int level);
     std::optional<Bytes> send_wb_level(int level);
