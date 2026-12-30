@@ -98,6 +98,9 @@ mehr, fragt aber stattdessen die Farbtemperatur ab), Menü (`01 06 06 ..`) und `
   an und meldet die ganze, direkt setzen lassen sich also nur gerade Stufen (und 31 mit dem Wert 16). Ungerade erreicht das
   Gateway über die Automatik: Sie wandert in festem Takt etwa zwei Stufen pro Sekunde, `04 35 06` hält sie an. Das passiert
   erst, wenn der Regler 150 ms ruht, dauert meist unter 0,7 s und wird geprüft und nötigenfalls wiederholt.
+- **Farbtemperatur in Middle Control:** Es setzt laufend Modus `04 35 20` und zählt bei schnellen Klicks von seinem eigenen
+  Wert weiter, den gelesenen übernimmt es erst nach einer Pause. Das Gateway meldet deshalb den gesetzten Modus zurück und
+  wertet eine Änderung um 1 als Klick, wenn die Befehle mindestens 80 ms auseinander ankamen, sonst als Ziehen.
 - Kurz nach dem Wechsel von Automatik auf manuell kann die Kamera eine gesetzte Stufe wieder verwerfen. Das Gateway liest
   jede gesetzte Stufe deshalb zurück und wiederholt sie nötigenfalls.
 - **Flip** beantwortet die Kamera erst nach mehr als 0,6 s.

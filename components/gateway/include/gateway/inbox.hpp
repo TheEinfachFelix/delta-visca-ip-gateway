@@ -10,6 +10,7 @@ namespace gateway {
     Bytes payload;
     uint64_t peer;                   // sender, only compared
     std::vector<uint32_t> sequences; // several if messages were merged, each one expects the answers
+    uint32_t arrived_at = 0;         // in milliseconds, it may have to wait before it is carried out
   };
 
   /**

@@ -51,7 +51,12 @@ namespace gateway {
     Camera(uint32_t port, Bus& bus, PresetStore& presets, Clock clock);
 
     // answers nothing while the camera is not reachable, so the controller sees it as offline
-    void handle(const Bytes& message, const Reply& reply);
+    void handle(const Bytes& message, const Reply& reply) {
+      handle(message, reply, _clock());
+    }
+
+    // arrived_at: time of the clock when the message came in, which can be a while ago
+    void handle(const Bytes& message, const Reply& reply, uint32_t arrived_at);
 
     // call regularly: sends deferred commands and ends a running one push autofocus or white balance
     void tick();
@@ -96,6 +101,8 @@ namespace gateway {
       int reported         = -1;      // as read by the controller since then
       uint32_t received_at = 0;
     };
+    uint8_t _wb_manual_mode = 0x20; // as set by the controller: 0x20 colour temperature, 0x05 red and blue
+    uint32_t _arrived_at = 0; // of the current message
     WbSlider _red{255, 8};
     WbSlider _temperature{55, 2}; // 2500 K to 8000 K in steps of 100 K, as with other cameras
 

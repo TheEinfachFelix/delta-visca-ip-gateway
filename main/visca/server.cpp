@@ -132,7 +132,7 @@ namespace visca {
         return;
       if (auto packet = gateway::parse_packet(buffer, length))
         port.inbox.push({packet->type, std::move(packet->payload), u64(peer.sin_addr.s_addr) << 16 | peer.sin_port,
-                         {packet->sequence}});
+                         {packet->sequence}, uint32_t(esp_timer_get_time() / 1000)});
     }
   }
 
@@ -157,7 +157,8 @@ namespace visca {
         send(gateway::PacketType::ControlReply, {0x01});
       return;
     }
-    port.camera->handle(message->payload, [&](const gateway::Bytes& b) { send(gateway::PacketType::Reply, b); });
+    port.camera->handle(message->payload, [&](const gateway::Bytes& b) { send(gateway::PacketType::Reply, b); },
+                        message->arrived_at);
   }
 
   void Server::run() {

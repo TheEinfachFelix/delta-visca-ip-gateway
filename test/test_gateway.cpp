@@ -229,7 +229,7 @@ int main() {
     r.bus.answers["81 09 04 48 ff"] = "90 50 01 02 04 00 ff";
     r.check("81 09 04 48 ff", "81 09 04 48 ff", "90 50 0c 00 00 00 ff");
     r.bus.answers["81 09 04 35 ff"] = "90 50 06 ff";
-    r.check("81 09 04 35 ff", "81 09 04 35 ff", "90 50 05 ff");
+    r.check("81 09 04 35 ff", "81 09 04 35 ff", "90 50 20 ff");
     r.check("81 01 06 04 ff", "81 01 06 05 ff", done);
     r.check("81 01 06 08 02 ff", "81 01 06 09 02 ff", done); // never enable the IR output
     r.check("81 09 06 08 ff", "", "90 50 02 ff");
@@ -382,6 +382,44 @@ int main() {
     wait(3000);
     expect("automatic stays with a new value", camera.automatic ? "auto" : "manual", "auto");
 
+    // as recorded from Middle Control: it sets the mode again and again and counts on without taking over what it reads
+    r.run("81 01 04 35 00 ff");
+    r.run("81 01 04 35 20 ff");
+    r.run("81 01 04 20 00 00 ff");
+    wait(3000);
+    for (int i = 1; i <= 31; i++) {
+      if (i % 3 == 0) {
+        expect("mode", r.run("81 09 04 35 ff"), "90 50 20 ff");
+        r.run("81 09 04 20 ff");
+      }
+      if (i % 5 == 0)
+        r.run("81 01 04 35 20 ff");
+      char message[40];
+      snprintf(message, sizeof(message), "81 01 04 20 %02x %02x ff", i >> 4, i & 15);
+      r.run(message);
+      wait(i % 7 ? 200 : 1000);
+      expect("clicked", r.run("81 09 04 43 ff"), hex([&] {
+               int red = 255 - ((31 - i) * 255 + 15) / 31;
+               return Bytes{0x90, 0x50, 0, 0, uint8_t(red >> 4), uint8_t(red & 15), 0xFF};
+             }()));
+    }
+    wait(3000);
+    expect("warmest", state(), "0 manual");
+    r.run("81 01 04 35 05 ff");
+    expect("other mode", r.run("81 09 04 35 ff"), "90 50 05 ff");
+
+    // clicks that had to wait and are carried out right after each other are still clicks, a dragged slider is not
+    for (uint32_t gap : {150, 20}) {
+      r.run("81 01 04 35 20 ff");
+      r.run("81 01 04 20 00 00 ff");
+      wait(3000);
+      for (uint32_t i = 1; i <= 8; i++)
+        r.camera.handle(Bytes{0x81, 0x01, 0x04, 0x20, 0, uint8_t(i), 0xFF}, [](const Bytes&) {}, now + i * gap);
+      now += 8 * gap;
+      wait(5000);
+      expect("waited", state(), gap == 150 ? "23 manual" : "26 manual");
+    }
+
     // the automatic has moved on since the level was read last
     r.run("81 01 04 35 05 ff");
     r.run("81 01 04 20 00 00 ff");
@@ -400,8 +438,13 @@ int main() {
 
     // colour temperature: the same levels, a click is a level, both ends are reached and the value follows
     r.run("81 01 04 35 20 ff");
-    expect("manual", r.run("81 09 04 35 ff"), "90 50 05 ff");
+    expect("manual", r.run("81 09 04 35 ff"), "90 50 20 ff");
+    r.check("81 01 04 20 00 00 ff", "", done); // there already
+    r.run("81 01 04 43 00 00 0f 0f ff");       // moved by the other control meanwhile
+    wait(1000);
+    expect("by red", state(), "0 manual");
     r.check("81 01 04 20 00 00 ff", "81 01 04 75 00 00 01 00 ff", done);
+    wait(1000);
     r.check("81 09 04 20 ff", "81 09 04 75 ff", "90 50 00 00 ff");
     for (bool reads : {true, false})
       for (int i = 0, value = 0, level = 31; i < 70; i++) {

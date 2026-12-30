@@ -95,8 +95,22 @@ def colour_temperature(c):
         c.do(f"0420{value >> 4:02x}{value & 15:02x}"); time.sleep(0.2); value = kelvin(); seen += (value - old) * step > 0
     expect("steps", (seen, value), (62, 0)); c.do("043500")
 
+def middle_control_clicks(c):
+    """as recorded: about six clicks a second, polling and setting the mode in between, ignoring what it reads"""
+    levels = lambda: 31 - round(c.number_of("0443")[0] * 31 / 255)
+    c.do("043500"); time.sleep(1); c.do("043520"); c.do("04200000"); time.sleep(1.5)
+    expect("coldest", levels(), 31); seen = []
+    for value in range(1, 32):
+        start = time.time()
+        if value % 7 == 0:
+            c.do("043520"); expect("mode", c.get("0435"), b"\x20"); c.get("0420")
+        c.do(f"0420{value >> 4:02x}{value & 15:02x}"); seen.append(levels())
+        time.sleep(max(0, 0.16 - (time.time() - start)))
+    expect("levels", seen, list(range(30, -1, -1)))
+    time.sleep(3); expect("warmest", levels(), 0); c.do("043500")
+
 def one_push_white_balance(c):
-    c.do("043503"); eventually("kept", lambda: expect("one push mode", c.get("0435"), b"\x05"), 25); c.do("043500")
+    c.do("043505"); c.do("043503"); eventually("kept", lambda: expect("one push mode", c.get("0435"), b"\x05"), 25); c.do("043500")
 
 def exposure(c):
     try:
@@ -189,7 +203,7 @@ def white_balance_levels(c):
         c.do("0443" + nibbles(red)); time.sleep(3.5); expect("level", c.number_of("0443"), [red])
     c.do("043500")
 
-tests = [offered, tally, switches, exposure, zoom_focus_preset, pan_tilt, burst, white_balance, white_balance_levels, colour_temperature, one_push_white_balance] + [soak] * (a.seconds > 0)
+tests = [offered, tally, switches, exposure, zoom_focus_preset, pan_tilt, burst, white_balance, white_balance_levels, colour_temperature, middle_control_clicks, one_push_white_balance] + [soak] * (a.seconds > 0)
 
 def run(c):
     exposure_mode, balance_mode, iris, gain = c.get("0439"), c.get("0435"), c.number_of("044b"), c.number_of("044c")
@@ -203,7 +217,7 @@ def run(c):
             results.append(not error); print("FAILED" if error else "ok    ", f"camera {c.number} {test.__name__:24} {time.time() - start:5.1f} s ", error, flush=True)
     try: # as the user had it
         if exposure_mode == b"\x03": c.do("043903"); c.do("044b" + nibbles(iris[0])); c.do("044c" + nibbles(gain[0]))
-        if balance_mode == b"\x05": c.do("043505")
+        if balance_mode in (b"\x05", b"\x20"): c.do("0435" + balance_mode.hex())
     except Failed as e: print("could not restore", c.number, e)
     print(f"       camera {c.number}: {c.count} answers, slowest {c.slowest * 1000:.0f} ms", flush=True)
 

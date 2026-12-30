@@ -39,7 +39,8 @@ namespace gateway {
   constexpr Range wb_levels{0, 31};
   // A click on plus or minus changes the value by one. It shall change the colours, so it moves by a whole level. The same small
   // steps in quick succession come from dragging the slider.
-  constexpr uint32_t wb_click_time = 80;
+  constexpr uint32_t wb_click_time  = 80;
+  constexpr uint32_t wb_reads_after = 1500;
   constexpr Range gain_controller{0x01, 0x0D}, gain_camera{15, 36}; // measured, the manual says 12 to 21
   constexpr Range focus_controller{0x0000, 0xC000}, focus_camera{4096, 4672};
 
@@ -185,7 +186,8 @@ namespace gateway {
     return answer;
   }
 
-  void Camera::handle(const Bytes& message, const Reply& reply) {
+  void Camera::handle(const Bytes& message, const Reply& reply, uint32_t arrived_at) {
+    _arrived_at = arrived_at;
     if (message.size() < 4 || message.size() > 16 || (message[0] & 0xF0) != 0x80 || message.back() != 0xFF)
       return;
     if (!ensure_online())
@@ -276,7 +278,7 @@ namespace gateway {
     }
 
     if (op == Bytes{0x04, 0x35} && answer->size() == 4 && ((*answer)[2] == 0x06 || _wb_released)) {
-      (*answer)[2] = 0x05;
+      (*answer)[2] = _wb_manual_mode;
     } else if (op == Bytes{0x04, 0x48} && answer->size() == 7) {
       auto focus = map(from_nibbles(&(*answer)[2]), focus_camera, focus_controller);
       answer->resize(2);
@@ -343,15 +345,20 @@ namespace gateway {
    */
   std::optional<Bytes> Camera::set_wb_slider(WbSlider& slider, int value) {
     value       = std::clamp(value, 0, slider.max);
-    auto last   = slider.reported >= 0 ? slider.reported : slider.received;
-    auto change = last < 0 ? 0 : value - last;
-    if (std::abs(change) != 1 && slider.received >= 0 && std::abs(value - slider.received) == 1)
-      change = value - slider.received; // the controller did not take over what it has read
-    bool click   = std::abs(change) == 1 && _clock() - slider.received_at >= wb_click_time;
+    // Middle Control only takes over what it reads when it was not used for a moment
+    bool counts_on = slider.received >= 0 && (slider.reported < 0 || _arrived_at - slider.received_at < wb_reads_after);
+    auto last      = counts_on ? slider.received : slider.reported;
+    auto other     = counts_on ? slider.reported : slider.received;
+    auto change    = last < 0 ? 0 : value - last;
+    if (std::abs(change) != 1 && other >= 0 && std::abs(value - other) == 1)
+      change = value - other;
+    bool click   = std::abs(change) == 1 && _arrived_at - slider.received_at >= wb_click_time;
     bool repeats = slider.reported < 0 && value == slider.received;
 
     slider.received    = value;
-    slider.received_at = _clock();
+    slider.received_at = _arrived_at;
+    auto& unused       = &slider == &_red ? _temperature : _red;
+    unused.received = unused.reported = -1; // its last value is not the current one any more
     if (repeats)
       return Bytes{0x90, 0x50, 0xFF};
 
@@ -378,9 +385,9 @@ namespace gateway {
 
   /**
    * Makes sure that the level is reached. Even ones only have to be checked: shortly after the change to manual the camera
-   * may return to the level it had before. Odd ones cannot be set: the automatic moves by single levels, about two per second, and going back to manual keeps where
-   * it is. Which way it moves depends on the picture, so this starts from the level below or above. Called until it is
-   * done, usually for less than half a second.
+   * may return to the level it had before. Odd ones cannot be set: the automatic moves by single levels, about two per
+   * second, and going back to manual keeps where it is. Which way it moves depends on the picture, so this starts from the
+   * level below or above. Called until it is done, usually for less than half a second.
    */
   void Camera::refine_wb() {
     auto start = _wb_from_above ? _wb_target + 1 : _wb_target - 1;
@@ -445,7 +452,9 @@ namespace gateway {
 
     reply({0x90, 0x41, 0xFF});
     std::optional<Bytes> answer;
-    if (!gain && !kelvin)
+    if (manual)
+      _wb_manual_mode = op[2];
+    if (one_push || step)
       _red.received = _red.reported = _temperature.received = _temperature.reported = -1;
     _one_push_wb = one_push;
     if (one_push) {
