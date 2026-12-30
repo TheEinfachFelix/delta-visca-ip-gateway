@@ -4,7 +4,9 @@
 #include <cstdlib>
 #include <functional>
 #include <gateway/camera.hpp>
+#include <gateway/inbox.hpp>
 #include <map>
+#include <random>
 #include <string>
 
 using namespace gateway;
@@ -60,8 +62,17 @@ struct FakeBus : Bus {
     spoken = false;
     sent += (sent.empty() ? "" : " | ") + hex(frame);
     if (connected) {
-      if (auto modelled = model ? model(hex(frame)) : ""; !modelled.empty())
-        return bytes(modelled.c_str());
+      auto modelled = model ? model(hex(frame)) : "";
+      if (!modelled.empty() && modelled != "none") {
+        auto answer = bytes(modelled.c_str());
+        if (is_answer(answer, inquiry))
+          return answer;
+      }
+      if (!modelled.empty()) {
+        now += timeout;
+        waited += timeout;
+        return std::nullopt;
+      }
       auto it     = answers.find(hex(frame));
       auto answer = bytes(it != answers.end() ? it->second.c_str() : inquiry ? "90 50 02 ff" : "90 50 ff");
       if (!answer.empty())
@@ -73,30 +84,29 @@ struct FakeBus : Bus {
   }
 };
 
-// white balance as measured: only even levels can be set, the automatic moves by one level at a time
+// white balance as measured: only even levels can be set, the automatic moves by one level about every 450 ms
 struct FakeWhiteBalance {
-  int level = 21, wanted = 29, polls = 0, overshoot = 0;
+  int level = 21, wanted = 29;
+  uint32_t steps = 0;
   bool automatic = true;
 
   void move() {
     level += level < wanted ? 1 : level > wanted ? -1 : 0;
   }
   std::string operator()(const std::string& frame) {
+    for (now += 24; steps != now / 450; steps = now / 450)
+      if (automatic)
+        move();
     if (frame.starts_with("81 01 04 75")) {
       auto b = bytes(frame.c_str());
       level  = std::min(31, 2 * (b[6] << 4 | b[7]));
     } else if (frame == "81 01 04 35 00 ff") {
       automatic = true;
-      polls     = 0;
     } else if (frame == "81 01 04 35 06 ff") {
       automatic = false;
-      if (overshoot > 0 && overshoot--)
-        move();
     } else if (frame == "81 09 04 35 ff") {
       return automatic ? "90 50 00 ff" : "90 50 06 ff";
     } else if (frame == "81 09 04 75 ff") {
-      if (automatic && ++polls == 2)
-        move();
       return hex({0x90, 0x50, 0, 0, uint8_t(level >> 4), uint8_t(level & 15), 0xFF});
     } else {
       return "";
@@ -124,6 +134,9 @@ struct Rig {
 
   Rig() {
     run("81 09 04 00 ff");
+    for (int i = 0; i < 10; i++) // reads everything once
+      camera.tick();
+    bus.count = 0;
   }
   std::string run(const char* message) {
     std::string out;
@@ -169,7 +182,17 @@ int main() {
   { // connecting: probe, then IR off
     Rig r;
     expect("init", r.bus.sent,
-           "81 09 04 00 ff | 81 01 06 09 03 ff | 81 01 06 08 03 ff | 81 09 04 00 ff");
+           "81 09 04 00 ff | 81 01 06 09 03 ff | 81 01 06 08 03 ff | 81 09 04 00 ff | 81 09 04 33 ff | 81 09 04 35 ff | "
+           "81 09 04 38 ff | 81 09 04 39 ff | 81 09 04 47 ff | 81 09 04 48 ff | 81 09 04 61 ff | 81 09 04 66 ff | "
+           "81 09 06 12 ff");
+    // so everything has an answer even if the first thing the camera does is a movement
+    r.bus.connected = false;
+    r.run("81 01 04 47 00 00 00 00 ff");
+    for (auto m : {"04 00", "04 33", "04 35", "04 38", "04 39", "04 43", "04 47", "04 48", "04 4b", "04 4c", "04 61", "04 66", "06 12"})
+      expect(m, r.run(("81 09 " + std::string(m) + " ff").c_str()).empty() ? "silent" : "answered", "answered");
+    // and the answer is the state that was asked for, although the command has to wait
+    r.check("81 01 04 39 00 ff", "", done);
+    r.check("81 09 04 39 ff", "", "90 50 00 ff");
   }
 
   { // passed through
@@ -235,12 +258,13 @@ int main() {
 
     // every level is reached, whichever way the automatic wants to go
     for (int wanted : {0, 7, 8, 29, 31})
-      for (int overshoot : {0, 1}) {
+      for (int phase : {0, 150, 300}) {
         camera.wanted = wanted;
         for (int level = 0; level <= 31; level++) {
-          camera.overshoot = overshoot;
+          now += uint32_t(phase);
           set(255 - (level * 255 + 15) / 31);
-          wait(2000);
+          wait(5000);
+          expect("mode", r.run("81 09 04 35 ff"), "90 50 05 ff");
           expect("level", state(), std::to_string(level) + " manual");
         }
       }
@@ -252,16 +276,56 @@ int main() {
     r.check("81 09 04 43 ff", "81 09 04 75 ff", "90 50 00 00 0f 05 ff");
     wait(2000);
     expect("odd", state(), "1 manual");
-    r.check("81 01 04 43 00 00 0f 04 ff", "", done);
-    r.check("81 09 04 43 ff", "81 09 04 75 ff", "90 50 00 00 0f 04 ff");
-    r.check("81 01 04 03 03 ff", "81 01 04 75 00 00 00 01 ff", done);
+
+    // plus and minus move by a level, whether the controller takes over the value it reads ...
+    wait(5000);
+    for (int i = 0, red = 245, level = camera.level; i < 80; i++) {
+      bool warmer = i >= 45; // reaches both ends and stays there
+      level       = std::clamp(level + (warmer ? -1 : 1), 0, 31);
+      set(std::clamp(red + (warmer ? 1 : -1), 0, 255));
+      wait(i % 3 ? 300 : 5000); // also faster than the odd levels are reached
+      expect("mode", r.run("81 09 04 35 ff"), "90 50 05 ff");
+      auto b = bytes(r.run("81 09 04 43 ff").c_str());
+      red    = b[4] << 4 | b[5];
+      expect("red after a click", std::to_string(red), std::to_string(255 - (level * 255 + 15) / 31));
+      if (i % 3 == 0)
+        expect("click", state(), std::to_string(level) + " manual");
+    }
+    // ... or counts on because it does not read while clicking
+    r.run("81 01 04 35 05 ff");
+    r.run("81 09 04 43 ff");
+    set(100);
+    wait(5000);
+    for (int i = 1, before = camera.level; i <= 8; i++) {
+      set(100 + i);
+      wait(i % 2 ? 300 : 5000);
+      if (i % 2)
+        continue;
+      expect("click without reading", state(), std::to_string(before - i) + " manual");
+    }
+    set(108);
+    wait(5000);
+    expect("the same value again", state(), "11 manual");
+
+    // dragging slowly from one end to the other must not run ahead
+    r.run("81 01 04 35 05 ff");
+    set(0);
+    wait(1000);
+    for (int red = 1; red <= 128; red++) {
+      set(red);
+      now += 16;
+    }
+    wait(5000);
+    expect("dragged", state(), "15 manual");
+    r.check("81 01 04 03 03 ff", "81 01 04 75 00 00 00 08 ff", done);
+    r.check("81 01 04 03 02 ff", "81 01 04 75 00 00 00 07 ff", done);
     r.check("81 01 04 03 00 ff", "81 01 04 75 00 00 00 08 ff", done);
 
     // the camera cannot leave an even level: give up, but in manual mode
     r.bus.answers["81 09 04 75 ff"] = "90 50 00 00 00 04 ff";
     r.bus.model = [&](const std::string& f) { return f == "81 09 04 75 ff" ? "" : camera(f); };
     set(214);
-    wait(3000);
+    wait(12000);
     expect("gave up", state(), "4 manual");
     r.bus.sent.clear();
     wait(3000);
@@ -277,12 +341,9 @@ int main() {
     wait(3000);
     expect("automatic stays with a new value", camera.automatic ? "auto" : "manual", "auto");
 
-    // blue is shown as tint, which the camera does not have
-    r.check("81 09 04 44 ff", "", "90 50 00 00 08 00 ff");
-    r.check("81 01 04 44 00 00 02 0a ff", "", done);
-    r.check("81 01 04 04 02 ff", "", done);
-    set(17);
-    r.check("81 09 04 44 ff", "", "90 50 00 00 02 0b ff");
+    // blue would be shown as tint, which the camera does not have
+    for (auto* message : {"81 09 04 44 ff", "81 01 04 44 00 00 02 0a ff", "81 01 04 04 02 ff"})
+      r.check(message, "", rejected);
 
     // one push: wait until the automatic has settled
     r.bus.model = nullptr;
@@ -323,6 +384,136 @@ int main() {
     expect("open, then automatic", r.bus.sent, "81 01 04 4b 01 00 03 02 ff | 81 01 04 39 00 ff");
   }
 
+  { // tally can be read back
+    Rig r;
+    r.bus.answers["81 09 01 33 01 ff"] = "90 50 03 ff";
+    r.check("81 09 7e 01 0a ff", "81 09 01 33 01 ff", "90 50 03 ff");
+  }
+
+  { // a disturbed command is sent again
+    Rig r;
+    int lost    = 1;
+    r.bus.model = [&](const std::string&) { return lost > 0 && lost-- ? "none" : ""; };
+    r.check("81 01 04 07 00 ff", "81 01 04 07 00 ff | 81 01 04 07 00 ff", done);
+  }
+
+  { // waiting messages
+    Inbox inbox;
+    uint32_t sequence = 0;
+    auto push         = [&](const char* message, uint64_t peer = 1) {
+      return inbox.push({PacketType::Command, bytes(message), peer, {++sequence}});
+    };
+    auto drain = [&] {
+      std::string out;
+      while (auto m = inbox.pop()) {
+        out += (out.empty() ? "" : " | ") + hex(m->payload) + " #";
+        for (auto s : m->sequences)
+          out += std::to_string(s) + ",";
+      }
+      sequence = 0;
+      return out;
+    };
+    // the stop overtakes the older speeds of the same movement, also with a zoom in between
+    push("81 01 06 01 05 05 01 03 ff");
+    push("81 01 04 07 22 ff");
+    push("81 01 06 01 06 05 01 03 ff");
+    push("81 01 06 01 03 03 03 03 ff");
+    expect("stop", drain(), "81 01 06 01 03 03 03 03 ff #1,3,4, | 81 01 04 07 22 ff #2,");
+    // but nothing it could belong to
+    push("81 01 06 01 05 05 01 03 ff");
+    push("81 01 06 04 ff");
+    push("81 01 06 01 03 03 03 03 ff");
+    expect("home", drain(), "81 01 06 01 05 05 01 03 ff #1, | 81 01 06 04 ff #2, | 81 01 06 01 03 03 03 03 ff #3,");
+    push("81 01 04 47 00 00 01 00 ff");
+    push("81 01 04 07 22 ff");
+    push("81 01 04 47 00 00 02 00 ff");
+    expect("zoom", drain(), "81 01 04 47 00 00 01 00 ff #1, | 81 01 04 07 22 ff #2, | 81 01 04 47 00 00 02 00 ff #3,");
+    // every step of the white balance counts, different senders are kept apart
+    push("81 01 04 43 00 00 00 01 ff");
+    push("81 01 04 43 00 00 00 02 ff");
+    push("81 01 04 4b 00 00 00 05 ff", 2);
+    push("81 01 04 4b 00 00 00 06 ff", 1);
+    expect("separate", drain(), "81 01 04 43 00 00 00 01 ff #1, | 81 01 04 43 00 00 00 02 ff #2, | "
+                                "81 01 04 4b 00 00 00 05 ff #3, | 81 01 04 4b 00 00 00 06 ff #4,");
+    // inquiries take turns with commands, equal ones are asked once
+    push("81 09 04 47 ff");
+    push("81 09 04 00 ff");
+    push("81 01 04 35 00 ff");
+    push("81 01 04 39 00 ff");
+    push("81 09 04 47 ff");
+    expect("turns", drain(), "81 01 04 35 00 ff #3, | 81 09 04 47 ff #1,5, | 81 01 04 39 00 ff #4, | 81 09 04 00 ff #2,");
+    // overflow: inquiries give way, a stop does not get lost
+    for (size_t i = 0; i < Inbox::capacity; i++)
+      push("81 09 04 47 ff");
+    expect("full", push("81 01 04 07 00 ff") ? "taken" : "dropped", "taken");
+    expect("first", hex(inbox.pop()->payload), "81 01 04 07 00 ff");
+    drain();
+    for (size_t i = 0; i < Inbox::capacity; i++)
+      push("81 01 04 35 00 ff");
+    expect("full of commands", push("81 09 04 47 ff") ? "taken" : "dropped", "dropped");
+    // broken messages are passed on, the camera rejects them
+    for (auto* message : {"", "81", "81 01", "81 09", "81 01 ff"})
+      push(message);
+    drain();
+  }
+
+  // Random messages, serial errors and pauses: nothing may crash, no message gets two final answers,
+  // commands to a working camera get one, and the camera must end up in the state that was asked for last.
+  for (uint32_t seed = 1; seed <= 300; seed++) {
+    std::mt19937 random(seed);
+    auto pick = [&](int n) { return int(random() % uint32_t(n)); };
+    Rig r;
+    FakeWhiteBalance wb;
+    int noise   = 0; // percent
+    r.bus.model = [&](const std::string& frame) -> std::string {
+      if (pick(100) < noise)
+        return pick(2) ? "none" : pick(2) ? "90 60 02 ff" : "90 50 07 ff";
+      return wb(frame);
+    };
+    const uint8_t groups[] = {0x04, 0x04, 0x04, 0x06, 0x7E, 0x00};
+    const uint8_t ops[]    = {0x00, 0x03, 0x04, 0x07, 0x08, 0x10, 0x18, 0x33, 0x35, 0x35, 0x38, 0x39, 0x3F, 0x43,
+                              0x43, 0x43, 0x44, 0x47, 0x48, 0x4B, 0x4C, 0x01, 0x02, 0x04, 0x05, 0x06, 0x12, 0x7E};
+    const int lengths[]    = {0, 1, 1, 2, 4, 4, 4, 6, 10};
+    for (int i = 0; i < 400; i++) {
+      noise = i / 50 % 2 ? 20 : 0;
+      Bytes m{0x81, uint8_t(pick(3) ? 0x01 : 0x09), groups[pick(6)], ops[pick(28)]};
+      for (int n = lengths[pick(9)]; n > 0; n--)
+        m.push_back(uint8_t(pick(4) ? pick(16) : pick(256)));
+      m.push_back(0xFF);
+      int finals = 0;
+      r.camera.handle(m, [&](const Bytes& b) {
+        if (b.size() < 3 || b[0] != 0x90 || b.back() != 0xFF)
+          expect("answer to " + hex(m), hex(b), "a VISCA message");
+        finals += b[1] >> 4 != 4;
+      });
+      if (finals > 1 || (finals == 0 && noise == 0 && m[1] == 0x01 && r.camera.is_online()))
+        expect("seed " + std::to_string(seed) + ", answers to " + hex(m), std::to_string(finals), "1");
+      if (pick(3) == 0)
+        r.bus.spoken = true;
+      now += uint32_t(pick(pick(10) ? 60 : 3000));
+      r.camera.tick();
+    }
+
+    noise = 0;
+    for (int i = 0; i < 300; i++) {
+      now += 100;
+      r.bus.spoken = true;
+      r.camera.tick();
+      if (i % 10 == 0)
+        r.run("81 09 04 00 ff");
+    }
+    expect("online again", r.camera.is_online() ? "yes" : "no", "yes");
+    r.run("81 01 04 35 05 ff");
+    r.run("81 01 04 43 00 00 00 00 ff"); // the end of the scale is absolute
+    r.run("81 01 04 43 00 00 0a 05 ff");
+    for (int i = 0; i < 100; i++) {
+      now += 100;
+      r.camera.tick();
+    }
+    expect("seed " + std::to_string(seed) + ", final state", std::to_string(wb.level) + (wb.automatic ? " auto" : " manual"),
+           "11 manual");
+  }
+
   { // camera errors are passed on
     Rig r;
     r.bus.answers["81 01 04 07 22 ff"] = "90 60 41 ff";
@@ -357,14 +548,19 @@ int main() {
     r.check("81 01 06 01 05 05 03 03 ff", "", done);
     r.check("81 01 04 47 00 00 00 00 ff", "", done);
     r.check("81 01 04 47 00 00 00 01 ff", "", done);
-    r.check("81 01 04 3f 01 01 ff", "", "90 41 ff | 90 61 41 ff"); // positions are not known now
+    r.check("81 01 04 3f 01 01 ff", "", done); // saved when it has arrived, before it moves on
 
     r.bus.connected = true;
     r.bus.spoken    = true;
     r.bus.answers["81 01 04 47 00 00 00 01 ff"] = "";
+    r.bus.answers["81 09 06 12 ff"]             = "90 50 01 02 03 04 05 06 07 08 ff";
+    r.bus.answers["81 09 04 47 ff"]             = "90 50 00 0b 04 05 ff";
+    r.bus.answers["81 09 04 48 ff"]             = "90 50 01 01 00 00 ff";
     r.bus.sent.clear();
     r.camera.tick();
-    expect("deferred", r.bus.sent, "81 01 04 38 03 ff | 81 01 06 01 05 05 03 03 ff | 81 01 04 47 00 00 00 01 ff");
+    expect("deferred", r.bus.sent, "81 09 06 12 ff | 81 09 04 47 ff | 81 09 04 48 ff | "
+                                    "81 01 04 38 03 ff | 81 01 06 01 05 05 03 03 ff | 81 01 04 47 00 00 00 01 ff");
+    expect("saved", std::to_string(r.store.data.count(1)), "1");
     r.check("81 09 04 39 ff", "", "90 50 02 ff"); // moving again
     r.bus.spoken = true;
     r.check("81 09 04 39 ff", "81 09 04 39 ff", "90 50 02 ff");

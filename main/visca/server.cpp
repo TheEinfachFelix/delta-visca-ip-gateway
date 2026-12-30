@@ -5,9 +5,12 @@
 #include <debug/logger.hpp>
 #include <dlib/string.hpp>
 #include <esp_netif.h>
+#include <esp_system.h>
+#include <esp_task_wdt.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <gateway/inbox.hpp>
 #include <lwip/sockets.h>
 #include <memory>
 
@@ -43,6 +46,7 @@ namespace visca {
   struct Port {
     int socket = -1;
     std::unique_ptr<gateway::Camera> camera;
+    gateway::Inbox inbox;
     bool online = false;
   };
 
@@ -56,7 +60,8 @@ namespace visca {
     void run();
     bool open(u32 port, esp_ip4_addr_t address);
     void setup_network();
-    void serve(u32 port);
+    void receive(Port& port);
+    void serve(Port& port);
   };
 
   bool Server::open(u32 port, esp_ip4_addr_t address) {
@@ -113,57 +118,87 @@ namespace visca {
       active = 1;
   }
 
-  void Server::serve(u32 index) {
-    auto& port = ports[index];
+  // Takes all waiting messages at once, lwIP itself only keeps a few
+  void Server::receive(Port& port) {
     u8 buffer[64];
     sockaddr_in peer    = {};
     socklen_t peer_size = sizeof(peer);
 
-    int length = recvfrom(port.socket, buffer, sizeof(buffer), MSG_DONTWAIT, (sockaddr*) &peer, &peer_size);
-    if (length <= 0)
-      return;
-    auto packet = gateway::parse_packet(buffer, length);
-    if (!packet)
+    // limited, so that a flood of messages cannot stop the gateway
+    for (size_t i = 0; i < gateway::Inbox::capacity; i++) {
+      peer_size  = sizeof(peer);
+      int length = recvfrom(port.socket, buffer, sizeof(buffer), MSG_DONTWAIT, (sockaddr*) &peer, &peer_size);
+      if (length < 0)
+        return;
+      if (auto packet = gateway::parse_packet(buffer, length))
+        port.inbox.push({packet->type, std::move(packet->payload), u64(peer.sin_addr.s_addr) << 16 | peer.sin_port,
+                         {packet->sequence}});
+    }
+  }
+
+  void Server::serve(Port& port) {
+    auto message = port.inbox.pop();
+    if (!message)
       return;
 
     auto send = [&](gateway::PacketType type, const gateway::Bytes& payload) {
-      auto answer = gateway::build_packet(type, packet->sequence, payload);
-      sendto(port.socket, answer.data(), answer.size(), 0, (sockaddr*) &peer, peer_size);
+      sockaddr_in peer     = {};
+      peer.sin_family      = AF_INET;
+      peer.sin_port        = u16(message->peer);
+      peer.sin_addr.s_addr = u32(message->peer >> 16);
+      for (auto sequence : message->sequences) {
+        auto answer = gateway::build_packet(type, sequence, payload);
+        sendto(port.socket, answer.data(), answer.size(), 0, (sockaddr*) &peer, sizeof(peer));
+      }
     };
 
-    if (packet->type == gateway::PacketType::Control) {
-      if (packet->payload == gateway::Bytes{0x01}) // reset sequence number
+    if (message->type == gateway::PacketType::Control) {
+      if (message->payload == gateway::Bytes{0x01}) // reset sequence number
         send(gateway::PacketType::ControlReply, {0x01});
       return;
     }
-    port.camera->handle(packet->payload, [&](const gateway::Bytes& b) { send(gateway::PacketType::Reply, b); });
+    port.camera->handle(message->payload, [&](const gateway::Bytes& b) { send(gateway::PacketType::Reply, b); });
   }
 
   void Server::run() {
     setup_network();
     hooks.on_ready(active > 0);
+    if (active == 0) {
+      server_logger.printfln("no address available, restarting");
+      vTaskDelay(pdMS_TO_TICKS(10000));
+      esp_restart();
+    }
 
-    while (active > 0) {
+    // restarts the board if this loop ever gets stuck
+    ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
+
+    while (true) {
+      esp_task_wdt_reset();
+
       fd_set readable;
       FD_ZERO(&readable);
       int highest = -1;
+      bool busy   = false;
       for (auto& port : ports) {
         if (port.socket < 0)
           continue;
         FD_SET(port.socket, &readable);
         highest = std::max(highest, port.socket);
+        busy |= !port.inbox.empty();
       }
 
-      timeval timeout{.tv_sec = 0, .tv_usec = 100000};
-      int ready = select(highest + 1, &readable, nullptr, nullptr, &timeout);
+      timeval timeout{.tv_sec = 0, .tv_usec = busy ? 0 : 100000};
+      select(highest + 1, &readable, nullptr, nullptr, &timeout);
 
       // one message per port and round, so a busy port cannot starve the others
       for (u32 i = 0; i < port_count; i++) {
         auto& port = ports[i];
         if (port.socket < 0)
           continue;
-        if (ready > 0 && FD_ISSET(port.socket, &readable))
-          serve(i);
+        for (auto& p : ports) // also in between, an exchange with a camera takes a while
+          if (p.socket >= 0)
+            receive(p);
+        serve(port);
         port.camera->tick();
         if (port.camera->is_online() != port.online) {
           port.online = port.camera->is_online();
@@ -172,7 +207,6 @@ namespace visca {
         }
       }
     }
-    vTaskDelete(nullptr);
   }
 
   void start_server(gateway::Bus& bus, ServerHooks hooks) {

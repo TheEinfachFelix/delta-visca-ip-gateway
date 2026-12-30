@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdlib>
 #include <gateway/camera.hpp>
 
 namespace gateway {
@@ -11,7 +12,7 @@ namespace gateway {
   constexpr uint32_t moving_limit     = 6000; // the longest movement measured took 3.1 s
   constexpr uint32_t one_push_time    = 2000;
   constexpr uint32_t wb_rest          = 150; // slider not moved for this long
-  constexpr uint32_t wb_polls         = 6;
+  constexpr uint32_t wb_step_limit    = 1200; // the automatic moves about every 500 ms
   constexpr uint32_t wb_max_tries     = 5;
   // the automatic white balance moves by two levels per second, up to 14 s in total
   constexpr uint32_t wb_poll_interval = 500;
@@ -32,9 +33,13 @@ namespace gateway {
   // Measured: 4096 is closed, black up to about 4114, 4146 is fully open. The manual only says 0 to 50. Values below
   // 4096 close the iris as well.
   constexpr Range iris_controller{0x05, 0x19}, iris_camera{4112, 4146};
-  // The camera has no red and blue gain but 32 white balance levels from warm to cold. Red selects them. Middle Control
-  // shows blue as tint, for which the camera has nothing, so it is only remembered.
+  // The camera has no red and blue gain but 32 white balance levels from warm to cold. Red selects them. Blue, which
+  // Middle Control shows as tint, is rejected so that it is not offered.
   constexpr Range wb_gain{0, 255}, wb_levels{0, 31};
+  // A click on plus or minus changes red by one. It shall change the colours, so it moves by a whole level. The same small
+  // steps in quick succession come from dragging the slider.
+  constexpr uint32_t wb_click_time = 80;
+  constexpr int32_t wb_small_step  = 8;
   constexpr Range gain_controller{0x01, 0x0D}, gain_camera{15, 36}; // measured, the manual says 12 to 21
   constexpr Range focus_controller{0x0000, 0xC000}, focus_camera{4096, 4672};
 
@@ -59,12 +64,26 @@ namespace gateway {
 
   // messages (without address) that may only be answered when a target is reached
   static bool is_movement(const Bytes& body) {
-    for (auto prefix : {std::initializer_list<uint8_t>{0x01, 0x04, 0x00}, {0x01, 0x04, 0x47}, {0x01, 0x04, 0x48}, {0x01, 0x04, 0x4B},
+    for (auto prefix : {std::initializer_list<uint8_t>{0x01, 0x04, 0x00}, {0x01, 0x04, 0x47}, {0x01, 0x04, 0x48}, {0x01, 0x04, 0x4B}, {0x01, 0x04, 0x66},
                         {0x01, 0x06, 0x02}, {0x01, 0x06, 0x05}, {0x01, 0x06, 0x20}})
       if (starts_with(body, prefix))
         return true;
     return false;
   }
+
+  // answered by the camera itself
+  static const Bytes supported[] = {
+    {0x04, 0x00}, // power
+    {0x04, 0x33}, // backlight
+    {0x04, 0x35}, // white balance mode
+    {0x04, 0x38}, // focus mode
+    {0x04, 0x39}, // exposure mode
+    {0x04, 0x47}, // zoom position
+    {0x04, 0x48}, // focus position
+    {0x04, 0x61}, // mirror
+    {0x04, 0x66}, // flip
+    {0x06, 0x12}, // pan/tilt position
+  };
 
   static Bytes error(uint8_t code) {
     return {0x90, 0x60, code, 0xFF};
@@ -108,7 +127,10 @@ namespace gateway {
     send({0x01, 0x06, 0x09, 0x03});
     send({0x01, 0x06, 0x08, 0x03});
     _ir_rx    = 0x03;
-    _wb_level = -1;
+    _wb_level = _wb_received = _wb_reported = -1;
+    _last_answers.clear();
+    _preset_to_save.reset();
+    _known_answers = 0;
     return _online;
   }
 
@@ -122,6 +144,10 @@ namespace gateway {
     if (_moving && (_bus.has_spoken(_port) || _clock() - _moving_start >= moving_limit))
       _moving = false;
 
+    if (!_moving && _online && _preset_to_save) {
+      save_preset(*_preset_to_save);
+      _preset_to_save.reset();
+    }
     while (!_moving && !_deferred.empty()) {
       auto body = _deferred.front();
       _deferred.erase(_deferred.begin());
@@ -143,6 +169,8 @@ namespace gateway {
     frame.push_back(0xFF);
 
     auto answer = _bus.exchange(_port, frame, movement ? movement_timeout : answer_timeout, inquiry);
+    if (!answer && !inquiry && !movement) // a disturbed stop must not be lost, and all of these may be repeated
+      answer = _bus.exchange(_port, frame, answer_timeout, inquiry);
     if (answer) {
       _misses = 0;
     } else if (movement) {
@@ -174,6 +202,13 @@ namespace gateway {
 
   void Camera::tick() {
     update_moving();
+    // Controllers need answers while the camera drives as well, so there must be one of each. One at a time, the other
+    // cameras share the line.
+    if (_online && !_moving && _known_answers < std::size(supported)) {
+      const auto& op = supported[_known_answers++];
+      if (!_last_answers.contains(op))
+        inquiry(op, [](const Bytes&) {});
+    }
     if (_one_push_wb && _online && !_moving && _clock() - _wb_poll >= wb_poll_interval) {
       _wb_poll    = _clock();
       auto before = _wb_level;
@@ -185,7 +220,7 @@ namespace gateway {
         send({0x01, 0x04, 0x35, 0x06}); // keeps the current level
       }
     }
-    if (_wb_refine && _online && !_moving && _clock() - _wb_target_start >= wb_rest)
+    if ((_wb_released || (_wb_refine && _clock() - _wb_target_start >= wb_rest)) && _online && !_moving)
       refine_wb();
     if (_one_push && _clock() - _one_push_start >= one_push_time) {
       _one_push = false;
@@ -209,11 +244,11 @@ namespace gateway {
     }
     if (op == Bytes{0x06, 0x08})
       return reply({0x90, 0x50, _ir_rx, 0xFF});
-    if (op == Bytes{0x04, 0x44}) { // blue gain
-      Bytes answer{0x90, 0x50};
-      append_nibbles(answer, _wb_blue);
-      answer.push_back(0xFF);
-      return reply(answer);
+    if (op == Bytes{0x7E, 0x01, 0x0A}) { // tally: the call LED answers in the same way
+      auto answer = inquire({0x01, 0x33, 0x01});
+      if (answer)
+        reply(*answer);
+      return;
     }
     if (op == Bytes{0x04, 0x43}) { // red gain
       if (!read_wb_level() && !_moving)
@@ -224,22 +259,11 @@ namespace gateway {
         red = wb_gain.max - map(_wb_level, wb_levels, wb_gain);
       Bytes answer{0x90, 0x50};
       append_nibbles(answer, red);
+      _wb_reported = red;
       answer.push_back(0xFF);
       return reply(answer);
     }
 
-    static const Bytes supported[] = {
-      {0x04, 0x00}, // power
-      {0x04, 0x33}, // backlight
-      {0x04, 0x35}, // white balance mode
-      {0x04, 0x38}, // focus mode
-      {0x04, 0x39}, // exposure mode
-      {0x04, 0x47}, // zoom position
-      {0x04, 0x48}, // focus position
-      {0x04, 0x61}, // mirror
-      {0x04, 0x66}, // flip
-      {0x06, 0x12}, // pan/tilt position
-    };
     if (std::find(std::begin(supported), std::end(supported), op) == std::end(supported))
       return reply(error(syntax_error));
 
@@ -251,7 +275,7 @@ namespace gateway {
       return;
     }
 
-    if (op == Bytes{0x04, 0x35} && answer->size() == 4 && (*answer)[2] == 0x06) {
+    if (op == Bytes{0x04, 0x35} && answer->size() == 4 && ((*answer)[2] == 0x06 || _wb_released)) {
       (*answer)[2] = 0x05;
     } else if (op == Bytes{0x04, 0x48} && answer->size() == 7) {
       auto focus = map(from_nibbles(&(*answer)[2]), focus_camera, focus_controller);
@@ -273,6 +297,8 @@ namespace gateway {
     level = std::clamp(level, int(wb_levels.min), int(wb_levels.max));
     if (level == (_wb_refine ? _wb_target : _wb_level)) // e.g. the slider moved by less than a level
       return Bytes{0x90, 0x50, 0xFF};
+    if (_wb_released && send({0x01, 0x04, 0x35, 0x06}))
+      _wb_released = false;
 
     _wb_target       = level;
     _wb_target_start = _clock();
@@ -287,6 +313,50 @@ namespace gateway {
     return answer;
   }
 
+  void Camera::forget_wb() {
+    _one_push_wb = _wb_refine = _wb_released = false;
+    _wb_received = _wb_reported = -1;
+  }
+
+  int Camera::wb_level() {
+    if (!_wb_refine && _wb_level < 0)
+      read_wb_level();
+    return _wb_refine ? _wb_target : _wb_level < 0 ? 16 : _wb_level;
+  }
+
+  std::optional<Bytes> Camera::step_wb(int levels) {
+    auto level = std::clamp(wb_level() + levels, int(wb_levels.min), int(wb_levels.max));
+    _wb_red    = wb_gain.max - map(level, wb_levels, wb_gain);
+    return set_wb_level(level);
+  }
+
+  /**
+   * Red gain as sent by the controller. It counts on from the value it has read or, until it reads again, from the one
+   * it has sent. Our value can differ from the latter because a click moves it by a whole level.
+   */
+  std::optional<Bytes> Camera::set_red(int value) {
+    auto last    = _wb_reported >= 0 ? _wb_reported : _wb_received;
+    auto change  = last < 0 ? 0 : value - last;
+    if (std::abs(change) != 1 && _wb_received >= 0 && std::abs(value - _wb_received) == 1)
+      change = value - _wb_received; // the controller did not take over what it has read
+    bool click   = std::abs(change) == 1 && _clock() - _wb_received_at >= wb_click_time;
+    bool repeats = _wb_reported < 0 && value == _wb_received;
+
+    _wb_received    = value;
+    _wb_received_at = _clock();
+    _wb_reported    = -1;
+
+    if (repeats)
+      return Bytes{0x90, 0x50, 0xFF};
+    if (value != wb_gain.min && value != wb_gain.max && change != 0 && std::abs(change) <= wb_small_step) {
+      if (click)
+        return step_wb(-change); // more red is warmer
+      value = std::clamp(_wb_red + change, int(wb_gain.min), int(wb_gain.max));
+    }
+    _wb_red = value;
+    return set_wb_level(map(wb_gain.max - value, wb_gain, wb_levels));
+  }
+
   // in automatic mode this is the level the camera has chosen
   bool Camera::read_wb_level() {
     auto answer = inquire({0x04, 0x75});
@@ -297,39 +367,42 @@ namespace gateway {
   }
 
   /**
-   * Reaches an odd level: the automatic moves by single levels, the first time about 60 ms after it was switched on, and
-   * going back to manual keeps where it is. Which way it moves depends on the picture, so this starts from the level
-   * below or above. One try takes about 200 ms.
+   * Reaches an odd level: the automatic moves by single levels, about two per second, and going back to manual keeps where
+   * it is. Which way it moves depends on the picture, so this starts from the level below or above. Called until it is
+   * done, usually for less than half a second.
    */
   void Camera::refine_wb() {
+    auto start = _wb_from_above ? _wb_target + 1 : _wb_target - 1;
+
     if (!_wb_released) {
       auto mode = inquire({0x04, 0x35});
-      if (!mode)
+      if (!mode || (*mode)[1] >> 4 != 5)
         return;
       if ((*mode)[2] != 0x06) { // the user has chosen automatic
         _wb_refine = false;
         return;
       }
+      send_wb_level(start);
+      _wb_released       = true;
+      _wb_released_start = _clock();
+      send({0x01, 0x04, 0x35, 0x00});
+      return;
     }
 
-    auto start = _wb_from_above ? _wb_target + 1 : _wb_target - 1;
-    if (_wb_tries++ < wb_max_tries) {
-      send_wb_level(start);
-      _wb_released = true;
-      send({0x01, 0x04, 0x35, 0x00});
-      for (uint32_t i = 0; i < wb_polls; i++)
-        if (read_wb_level() && _wb_level != start)
-          break;
-    }
+    bool waited = _clock() - _wb_released_start >= wb_step_limit;
+    if (_wb_refine && !waited && (!read_wb_level() || _wb_level == start))
+      return;
     if (!send({0x01, 0x04, 0x35, 0x06})) // must not stay in automatic, try again
       return;
     _wb_released = false;
 
-    if (!read_wb_level())
+    if (!_wb_refine) { // a new even level was chosen meanwhile, but could not be set
+      send_wb_level(_wb_target);
       return;
-    if (_wb_level == _wb_target) {
-      _wb_refine = false;
-    } else if (_wb_tries >= wb_max_tries) {
+    }
+    if (!read_wb_level() || _wb_level == _wb_target) {
+      _wb_refine = _wb_level != _wb_target;
+    } else if (++_wb_tries >= wb_max_tries) {
       _wb_refine = false;
       if (send_wb_level(_wb_target))
         _wb_level = _wb_target - 1;
@@ -342,38 +415,28 @@ namespace gateway {
   bool Camera::white_balance(const Bytes& op, const Reply& reply) {
     bool manual   = op == Bytes{0x04, 0x35, 0x05};
     bool one_push = op == Bytes{0x04, 0x35, 0x03} || op == Bytes{0x04, 0x10, 0x05};
-    bool gain     = op.size() == 6 && (starts_with(op, {0x04, 0x43}) || starts_with(op, {0x04, 0x44}));
-    bool step     = op.size() == 3 && (starts_with(op, {0x04, 0x03}) || starts_with(op, {0x04, 0x04})) && op[2] <= 0x03 &&
-                op[2] != 0x01;
+    bool gain     = op.size() == 6 && starts_with(op, {0x04, 0x43});
+    bool step     = op.size() == 3 && starts_with(op, {0x04, 0x03}) && op[2] <= 0x03 && op[2] != 0x01;
     if (!manual && !one_push && !gain && !step)
       return false;
 
     reply({0x90, 0x41, 0xFF});
     std::optional<Bytes> answer;
-    if ((gain && op[1] == 0x44) || (step && op[1] == 0x04)) { // blue
-      auto value = gain ? from_nibbles(&op[2]) : op[2] == 0x00 ? 128 : _wb_blue + (op[2] == 0x02 ? 1 : -1);
-      _wb_blue   = std::clamp<int>(value, wb_gain.min, wb_gain.max);
-      return reply({0x90, 0x51, 0xFF}), true;
-    }
+    if (!gain)
+      _wb_received = _wb_reported = -1;
     _one_push_wb = one_push;
     if (one_push) {
       // tick() keeps what the automatic has found once it has settled
       _one_push_wb_start = _wb_change = _wb_poll = _clock();
       _wb_refine = _wb_released = false;
-      answer                    = send({0x01, 0x04, 0x35, 0x00});
+      answer = send({0x01, 0x04, 0x35, 0x00});
     } else if (manual) {
-      answer = send({0x01, 0x04, 0x35, 0x06}); // keeps the current level
+      // keeps the current level. While an odd one is being reached it is manual already
+      answer = _wb_refine || _wb_released ? Bytes{0x90, 0x50, 0xFF} : send({0x01, 0x04, 0x35, 0x06});
     } else {
-      if (gain) {
-        _wb_red = std::clamp(from_nibbles(&op[2]), wb_gain.min, wb_gain.max);
-        answer  = set_wb_level(map(wb_gain.max - _wb_red, wb_gain, wb_levels));
-      } else {
-        auto level = _wb_refine ? _wb_target : _wb_level;
-        level      = op[2] == 0x00 || level < 0 ? 16 : level + (op[2] == 0x02 ? -1 : 1);
-        level      = std::clamp(level, int(wb_levels.min), int(wb_levels.max));
-        _wb_red    = wb_gain.max - map(level, wb_levels, wb_gain);
-        answer     = set_wb_level(level);
-      }
+      answer = gain ? set_red(std::clamp(from_nibbles(&op[2]), wb_gain.min, wb_gain.max))
+               : op[2] == 0x00 ? step_wb(16 - wb_level())
+                               : step_wb(op[2] == 0x02 ? -1 : 1);
     }
     reply(answer && (*answer)[1] >> 4 == 5 ? Bytes{0x90, 0x51, 0xFF} : Bytes{0x90, 0x61, not_executable, 0xFF});
     return true;
@@ -402,7 +465,7 @@ namespace gateway {
     if (white_balance(op, reply))
       return;
     if (op == Bytes{0x04, 0x35, 0x00})
-      _one_push_wb = _wb_refine = _wb_released = false;
+      forget_wb();
 
     Bytes body{0x01};
     const auto old_iris = _iris, old_gain = _gain;
@@ -452,6 +515,10 @@ namespace gateway {
     } else if (op.size() == 4 && starts_with(op, {0x04, 0x3F}) && (op[2] == 0x01 || op[2] == 0x02) && last < 0x80) {
       if (op[2] == 0x01) {
         reply(ack);
+        if (_moving) {
+          _preset_to_save = last;
+          return reply(completion);
+        }
         return reply(save_preset(last) ? completion : failed);
       }
       auto preset = _presets.load(_port, last);
@@ -480,6 +547,8 @@ namespace gateway {
     }
     if (!answer)
       return reply(failed);
+    if ((*answer)[1] >> 4 == 5 && op.size() == 3 && _last_answers.contains({op[0], op[1]}))
+      _last_answers[{op[0], op[1]}] = {0x90, 0x50, last, 0xFF}; // it may be deferred until a movement has ended
     if ((*answer)[1] >> 4 == 6)
       return reply({0x90, 0x61, (*answer)[2], 0xFF});
     reply(completion);
