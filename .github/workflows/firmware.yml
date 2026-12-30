@@ -1,0 +1,58 @@
+# Tests and builds every push. From main the page for flashing is published as well, but only if everything has passed.
+# The libraries are only read from git.ccmob.net.
+name: Firmware
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Unit tests (${{ matrix.compiler }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+    steps:
+      - uses: actions/checkout@v7
+      - run: CXX="${{ matrix.compiler }} -fsanitize=address" test/run.sh
+
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container: espressif/idf:v6.1.1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - run: tools/build.sh
+        shell: bash
+      - run: python3 tools/site.py
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: build/site
+
+  publish:
+    name: Publish the page for flashing
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [test, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency: pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

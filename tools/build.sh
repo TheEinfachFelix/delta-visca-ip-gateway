@@ -4,7 +4,8 @@
 set -e
 cd "$(dirname "$0")/.."
 export IDF_PATH="${IDF_PATH:-$HOME/esp/esp-idf-v6.1.1}"
-export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
+# the second one because every file is executable on /mnt/c, which would count as a change
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' GIT_CONFIG_KEY_1=core.fileMode GIT_CONFIG_VALUE_1=false
 command -v idf.py >/dev/null || . "$IDF_PATH/export.sh" >/dev/null
 build="${BUILD_DIR:-$HOME/esp/build/delta-visca-ip-gateway}"
 idf.py -B "$build" "${@:-build}"

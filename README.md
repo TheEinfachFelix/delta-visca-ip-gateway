@@ -35,8 +35,10 @@ ESP-IDF 6.1.1 auf Linux oder WSL:
 - `test/test_device.py 192.168.178.201`: Board und Kameras über das Netzwerk, bewegt nichts
 - `test/test_integration.py 192.168.178.201`: alle Funktionen auf allen Kameras gleichzeitig, mit kleinen Bewegungen und
   Rückkehr zur Ausgangsposition. `--seconds 600` hängt einen Dauertest an
-- `tools/publish_web.sh`: stellt die gebaute Firmware auf die Seite zum Aufspielen (Branch `gh-pages`)
 - `tools/visca_sim.py`: simulierte Kamera für Tests mit Middle Control
+
+GitHub führt bei jedem Push die Unit-Tests aus und baut die Firmware. Klappt beides, kommt der Stand von `main` auf die Seite
+zum Aufspielen. Die Tests mit echten Kameras brauchen das Board im Netzwerk, sie deshalb vor dem Push auf `main` ausführen.
 
 ## Aufbau
 
