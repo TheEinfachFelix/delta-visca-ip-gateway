@@ -510,6 +510,27 @@ int main() {
     expect("open, then automatic", r.bus.sent, "81 01 04 4b 01 00 03 02 ff | 81 01 04 39 00 ff");
   }
 
+  { // whatever is set while the camera moves is what it reports, although the camera is silent and gets it later
+    const char* settings[][3] = {
+      {"04 33", "02", "03"}, {"04 35", "05", "00"}, {"04 35", "20", "00"}, {"04 38", "02", "03"}, {"04 39", "03", "00"},
+      {"04 61", "02", "03"}, {"04 66", "02", "03"}, {"04 00", "02", "02"}};
+    for (auto& [op, first, second] : settings) {
+      Rig r;
+      r.bus.connected = false;
+      r.run("81 01 04 47 00 00 00 00 ff");
+      for (std::string value : {first, second, first}) {
+        r.check(("81 01 " + std::string(op) + " " + value + " ff").c_str(), "", done);
+        r.check(("81 09 " + std::string(op) + " ff").c_str(), "", ("90 50 " + value + " ff").c_str());
+      }
+      r.bus.connected = true;
+      r.bus.spoken    = true;
+      r.bus.sent.clear();
+      r.camera.tick();
+      std::string raw = std::string(op) == "04 35" ? "06" : first; // the camera's own manual mode
+      expect(std::string(op) + " carried out", r.bus.sent.find("81 01 " + std::string(op) + " " + raw + " ff") == std::string::npos ? "no" : "yes", "yes");
+    }
+  }
+
   { // tally can be read back
     Rig r;
     r.bus.answers["81 09 01 33 01 ff"] = "90 50 03 ff";

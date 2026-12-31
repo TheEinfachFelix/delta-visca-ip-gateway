@@ -221,7 +221,8 @@ namespace gateway {
         _wb_change = _clock();
       if (known && (_clock() - _wb_change >= wb_settled || _clock() - _one_push_wb_start >= wb_limit)) {
         _one_push_wb = false;
-        send({0x01, 0x04, 0x35, 0x06}); // keeps the current level
+        if (send({0x01, 0x04, 0x35, 0x06})) // keeps the current level
+          _last_answers[{0x04, 0x35}] = {0x90, 0x50, _wb_manual_mode, 0xFF};
       }
     }
     if ((_wb_released || (_wb_refine && _clock() - _wb_target_start >= wb_rest)) && _online && !_moving)
@@ -468,7 +469,10 @@ namespace gateway {
                : op[2] == 0x00 ? step_wb(16 - wb_level())
                                : step_wb(op[2] == 0x02 ? -1 : 1);
     }
-    reply(answer && (*answer)[1] >> 4 == 5 ? Bytes{0x90, 0x51, 0xFF} : Bytes{0x90, 0x61, not_executable, 0xFF});
+    bool ok = answer && (*answer)[1] >> 4 == 5;
+    if (ok && (manual || one_push)) // for inquiries while the camera moves
+      _last_answers[{0x04, 0x35}] = {0x90, 0x50, manual ? _wb_manual_mode : uint8_t(0x00), 0xFF};
+    reply(ok ? Bytes{0x90, 0x51, 0xFF} : Bytes{0x90, 0x61, not_executable, 0xFF});
     return true;
   }
 
