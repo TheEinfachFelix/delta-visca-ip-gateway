@@ -122,12 +122,16 @@ def exposure(c):
     finally: c.do("043900")
     expect("automatic", c.get("0439"), b"\x00"); expect("iris open", c.number_of("044b"), [0x19])
 
-def tally_while_moving(c):
+def state_while_moving(c):
     """the camera itself is silent while the iris moves"""
     for on in "02", "03":
-        c.do("043903"); c.do("044b" + nibbles(5)); c.do("043900"); c.do("7e010a00" + on)
+        c.do("043500"); c.get("0435")
+        c.do("043903"); c.do("044b" + nibbles(5)); c.do("043900"); c.do("7e010a00" + on); c.do("043505")
+        expect("white balance", c.ask("8109 0435 ff", 1), "90 50 05 ff")
         for _ in range(5): expect("tally", c.ask("8109 7e010a ff", 1), "90 50 " + on + " ff")
         time.sleep(3.5); expect("tally afterwards", c.ask("8109 7e010a ff", 1), "90 50 " + on + " ff")
+        expect("white balance afterwards", c.get("0435"), b"\x05")
+    c.do("043500")
 
 def switches(c):
     c.do("043900") # backlight needs the automatic
@@ -211,7 +215,7 @@ def white_balance_levels(c):
         c.do("0443" + nibbles(red)); time.sleep(3.5); expect("level", c.number_of("0443"), [red])
     c.do("043500")
 
-tests = [offered, tally, tally_while_moving, switches, exposure, zoom_focus_preset, pan_tilt, burst, white_balance, white_balance_levels, colour_temperature, middle_control_clicks, one_push_white_balance] + [soak] * (a.seconds > 0)
+tests = [offered, tally, state_while_moving, switches, exposure, zoom_focus_preset, pan_tilt, burst, white_balance, white_balance_levels, colour_temperature, middle_control_clicks, one_push_white_balance] + [soak] * (a.seconds > 0)
 
 def run(c):
     exposure_mode, balance_mode, iris, gain = c.get("0439"), c.get("0435"), c.number_of("044b"), c.number_of("044c")

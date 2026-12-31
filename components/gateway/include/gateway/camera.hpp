@@ -127,6 +127,7 @@ namespace gateway {
 
     std::optional<Bytes> inquire(const Bytes& body);
     void inquiry(const Bytes& op, const Reply& reply);
+    void read_next_answer();
     void command(const Bytes& op, const Reply& reply);
     bool save_preset(uint8_t index);
     bool white_balance(const Bytes& op, const Reply& reply);

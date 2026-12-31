@@ -531,6 +531,23 @@ int main() {
     }
   }
 
+  { // a movement as the very first command after connecting
+    FakeBus bus;
+    FakeStore store;
+    Camera camera(0, bus, store, [] { return now; });
+    now += 5000;
+    auto run = [&](const char* m) {
+      std::string out;
+      camera.handle(bytes(m), [&](const Bytes& b) { out = hex(b); });
+      return out;
+    };
+    bus.answers["81 01 04 47 00 00 00 00 ff"] = "";
+    run("81 01 04 47 00 00 00 00 ff");
+    bus.connected = false;
+    for (auto m : {"81 09 04 00 ff", "81 09 04 35 ff", "81 09 04 39 ff", "81 09 06 12 ff", "81 09 7e 01 0a ff"})
+      expect(m, run(m).empty() ? "silent" : "answered", "answered");
+  }
+
   { // tally can be read back
     Rig r;
     r.bus.answers["81 09 01 33 01 ff"] = "90 50 03 ff";

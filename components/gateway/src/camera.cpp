@@ -204,15 +204,18 @@ namespace gateway {
       reply(error(syntax_error));
   }
 
+  // Controllers need answers while the camera drives as well, so there must be one of each
+  void Camera::read_next_answer() {
+    const auto& op = supported[_known_answers++];
+    if (!_last_answers.contains(op))
+      inquiry(op, [](const Bytes&) {});
+  }
+
   void Camera::tick() {
     update_moving();
-    // Controllers need answers while the camera drives as well, so there must be one of each. One at a time, the other
-    // cameras share the line.
-    if (_online && !_moving && _known_answers < std::size(supported)) {
-      const auto& op = supported[_known_answers++];
-      if (!_last_answers.contains(op))
-        inquiry(op, [](const Bytes&) {});
-    }
+    // one at a time, the other cameras share the line
+    if (_online && !_moving && _known_answers < std::size(supported))
+      read_next_answer();
     if (_one_push_wb && _online && !_moving && _clock() - _wb_poll >= wb_poll_interval) {
       _wb_poll    = _clock();
       auto before = _wb_level;
@@ -567,7 +570,12 @@ namespace gateway {
     // the camera sends no ACK, but Sony controllers expect one
     reply(ack);
 
-    if (op == Bytes{0x04, 0x39, 0x00} && _iris != iris_controller.max) {
+    // it may be silent from now on, only happens right after connecting
+    const bool opens_iris = op == Bytes{0x04, 0x39, 0x00} && _iris != iris_controller.max;
+    while ((is_movement(body) || opens_iris) && _online && !_moving && _known_answers < std::size(supported))
+      read_next_answer();
+
+    if (opens_iris) {
       // the automatic exposure never moves the iris, a closed one would stay closed
       _iris = iris_controller.max;
       Bytes open{0x01, 0x04, 0x4B};
