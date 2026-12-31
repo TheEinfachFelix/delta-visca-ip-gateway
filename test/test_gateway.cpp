@@ -148,7 +148,7 @@ struct Rig {
 
   Rig() {
     run("81 09 04 00 ff");
-    for (int i = 0; i < 10; i++) // reads everything once
+    for (int i = 0; i < 11; i++) // reads everything once
       camera.tick();
     bus.count = 0;
   }
@@ -198,15 +198,19 @@ int main() {
     expect("init", r.bus.sent,
            "81 09 04 00 ff | 81 01 06 09 03 ff | 81 01 06 08 03 ff | 81 09 04 00 ff | 81 09 04 33 ff | 81 09 04 35 ff | "
            "81 09 04 38 ff | 81 09 04 39 ff | 81 09 04 47 ff | 81 09 04 48 ff | 81 09 04 61 ff | 81 09 04 66 ff | "
-           "81 09 06 12 ff");
+           "81 09 06 12 ff | 81 09 01 33 01 ff");
     // so everything has an answer even if the first thing the camera does is a movement
     r.bus.connected = false;
     r.run("81 01 04 47 00 00 00 00 ff");
-    for (auto m : {"04 00", "04 33", "04 35", "04 38", "04 39", "04 43", "04 47", "04 48", "04 4b", "04 4c", "04 61", "04 66", "06 12"})
+    for (auto m : {"04 00", "04 33", "04 35", "04 38", "04 39", "04 43", "04 47", "04 48", "04 4b", "04 4c", "04 61", "04 66", "06 12", "7e 01 0a"})
       expect(m, r.run(("81 09 " + std::string(m) + " ff").c_str()).empty() ? "silent" : "answered", "answered");
     // and the answer is the state that was asked for, although the command has to wait
     r.check("81 01 04 39 00 ff", "", done);
     r.check("81 09 04 39 ff", "", "90 50 00 ff");
+    for (std::string on : {"02", "03"}) {
+      r.check(("81 01 7e 01 0a 00 " + on + " ff").c_str(), "", done);
+      r.check("81 09 7e 01 0a ff", "", ("90 50 " + on + " ff").c_str());
+    }
   }
 
   { // passed through

@@ -84,6 +84,7 @@ namespace gateway {
     {0x04, 0x61}, // mirror
     {0x04, 0x66}, // flip
     {0x06, 0x12}, // pan/tilt position
+    {0x7E, 0x01, 0x0A}, // tally, as call LED
   };
 
   static Bytes error(uint8_t code) {
@@ -247,12 +248,6 @@ namespace gateway {
     }
     if (op == Bytes{0x06, 0x08})
       return reply({0x90, 0x50, _ir_rx, 0xFF});
-    if (op == Bytes{0x7E, 0x01, 0x0A}) { // tally: the call LED answers in the same way
-      auto answer = inquire({0x01, 0x33, 0x01});
-      if (answer)
-        reply(*answer);
-      return;
-    }
     if (op == Bytes{0x04, 0x43} || op == Bytes{0x04, 0x20}) { // red gain, colour temperature
       if (!read_wb_level() && !_online)
         return;
@@ -268,7 +263,7 @@ namespace gateway {
     if (std::find(std::begin(supported), std::end(supported), op) == std::end(supported))
       return reply(error(syntax_error));
 
-    auto answer = inquire(op);
+    auto answer = inquire(op[0] == 0x7E ? Bytes{0x01, 0x33, 0x01} : op); // the call LED answers like a tally
     if (!answer) {
       auto last = _last_answers.find(op);
       // also if the camera has missed a single inquiry. If it stays silent it is soon taken for offline
@@ -582,8 +577,10 @@ namespace gateway {
     }
     if (!answer)
       return reply(failed);
-    if ((*answer)[1] >> 4 == 5 && op.size() == 3 && _last_answers.contains({op[0], op[1]}))
-      _last_answers[{op[0], op[1]}] = {0x90, 0x50, last, 0xFF}; // it may be deferred until a movement has ended
+    // it may be deferred until a movement has ended
+    Bytes inquiry_op = op[0] == 0x7E ? Bytes{0x7E, 0x01, 0x0A} : Bytes{op[0], op[1]};
+    if ((*answer)[1] >> 4 == 5 && (op.size() == 3 || op[0] == 0x7E) && _last_answers.contains(inquiry_op))
+      _last_answers[inquiry_op] = {0x90, 0x50, last, 0xFF};
     if ((*answer)[1] >> 4 == 6)
       return reply({0x90, 0x61, (*answer)[2], 0xFF});
     reply(completion);

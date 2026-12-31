@@ -122,6 +122,13 @@ def exposure(c):
     finally: c.do("043900")
     expect("automatic", c.get("0439"), b"\x00"); expect("iris open", c.number_of("044b"), [0x19])
 
+def tally_while_moving(c):
+    """the camera itself is silent while the iris moves"""
+    for on in "02", "03":
+        c.do("043903"); c.do("044b" + nibbles(5)); c.do("043900"); c.do("7e010a00" + on)
+        for _ in range(5): expect("tally", c.ask("8109 7e010a ff", 1), "90 50 " + on + " ff")
+        time.sleep(3.5); expect("tally afterwards", c.ask("8109 7e010a ff", 1), "90 50 " + on + " ff")
+
 def switches(c):
     c.do("043900") # backlight needs the automatic
     for op in "0433", "0461", "0466":
@@ -141,7 +148,7 @@ def still(c, op):
 
 def zoom_focus_preset(c):
     # the cameras usually stop 2 or 3 beside a zoom position
-    time.sleep(1.5)
+    time.sleep(3.5) # see pan_tilt
     zoom = still(c, "0447"); c.do("043803"); focus = still(c, "0448")
     c.do("043f017f")
     try:
@@ -161,7 +168,7 @@ def back(c, start):
     eventually("back", lambda: near("position", c.number_of("0612"), start, 2))
 
 def pan_tilt(c):
-    time.sleep(1.5) # an iris from another test may still move, a start and stop meanwhile would cancel each other
+    time.sleep(3.5) # an iris from another test may still move, a start and stop meanwhile would cancel each other
     start = still(c, "0612")
     for go in "0203", "0301":
         c.do("06010303" + go); time.sleep(0.4); c.do("060103030303"); moved = still(c, "0612")
@@ -204,7 +211,7 @@ def white_balance_levels(c):
         c.do("0443" + nibbles(red)); time.sleep(3.5); expect("level", c.number_of("0443"), [red])
     c.do("043500")
 
-tests = [offered, tally, switches, exposure, zoom_focus_preset, pan_tilt, burst, white_balance, white_balance_levels, colour_temperature, middle_control_clicks, one_push_white_balance] + [soak] * (a.seconds > 0)
+tests = [offered, tally, tally_while_moving, switches, exposure, zoom_focus_preset, pan_tilt, burst, white_balance, white_balance_levels, colour_temperature, middle_control_clicks, one_push_white_balance] + [soak] * (a.seconds > 0)
 
 def run(c):
     exposure_mode, balance_mode, iris, gain = c.get("0439"), c.get("0435"), c.number_of("044b"), c.number_of("044c")
