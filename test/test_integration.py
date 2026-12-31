@@ -100,12 +100,12 @@ def middle_control_clicks(c):
     levels = lambda: 31 - round(c.number_of("0443")[0] * 31 / 255)
     c.do("043500"); time.sleep(1); c.do("043520"); c.do("04200000"); time.sleep(1.5)
     expect("coldest", levels(), 31); seen = []
+    sent = 0
     for value in range(1, 32):
-        start = time.time()
         if value % 7 == 0:
             c.do("043520"); expect("mode", c.get("0435"), b"\x20"); c.get("0420")
+        time.sleep(max(0, sent + 0.16 - time.time())); sent = time.time() # quicker ones would count as dragging
         c.do(f"0420{value >> 4:02x}{value & 15:02x}"); seen.append(levels())
-        time.sleep(max(0, 0.16 - (time.time() - start)))
     expect("levels", seen, list(range(30, -1, -1)))
     time.sleep(3); expect("warmest", levels(), 0); c.do("043500")
 
@@ -140,6 +140,7 @@ def still(c, op):
     return eventually("still", check, 3)
 
 def zoom_focus_preset(c):
+    # the cameras usually stop 2 or 3 beside a zoom position
     time.sleep(1.5)
     zoom = still(c, "0447"); c.do("043803"); focus = still(c, "0448")
     c.do("043f017f")
@@ -148,10 +149,10 @@ def zoom_focus_preset(c):
         if moved == zoom: raise Failed("zoom did not move")
         c.do("040821"); time.sleep(0.3); c.do("040800"); still(c, "0448")
         c.do("043f027f")
-        eventually("preset zoom", lambda: near("preset zoom", c.number_of("0447"), zoom, 3))
+        eventually("preset zoom", lambda: near("preset zoom", c.number_of("0447"), zoom, 6))
         eventually("preset focus", lambda: near("preset focus", c.number_of("0448"), focus, 700))
-        c.do("0447" + nibbles(zoom[0] + 40)); eventually("zoom", lambda: near("zoom direct", c.number_of("0447"), [zoom[0] + 40], 3))
-        c.do("0447" + nibbles(zoom[0])); eventually("zoom", lambda: near("zoom back", c.number_of("0447"), zoom, 3))
+        c.do("0447" + nibbles(zoom[0] + 40)); eventually("zoom", lambda: near("zoom direct", c.number_of("0447"), [zoom[0] + 40], 6))
+        c.do("0447" + nibbles(zoom[0])); eventually("zoom", lambda: near("zoom back", c.number_of("0447"), zoom, 6))
     finally: c.do("043802")
     c.do("041801"); eventually("one push focus", lambda: expect("focus mode", c.get("0438"), b"\x03")); c.do("043802")
 

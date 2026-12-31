@@ -13,6 +13,7 @@
 #include <gateway/inbox.hpp>
 #include <lwip/sockets.h>
 #include <memory>
+#include <mutex>
 
 #include "ip_block.hpp"
 
@@ -56,8 +57,11 @@ namespace visca {
     NvsPresets presets{};
     Port ports[port_count]{};
     u32 active = 0; // number of ports with an address
+    std::mutex inbox_lock{};
+    TaskHandle_t worker = nullptr; // talks to the cameras
 
     void run();
+    void run_receiver();
     bool open(u32 port, esp_ip4_addr_t address);
     void setup_network();
     void receive(Port& port);
@@ -118,7 +122,39 @@ namespace visca {
       active = 1;
   }
 
-  // Takes all waiting messages at once, lwIP itself only keeps a few
+  /**
+   * Runs in a task of its own because an exchange with a camera takes up to 0.3 s. Meanwhile lwIP would only keep a few
+   * messages, and the time of arrival, which tells clicks from dragging, would be wrong.
+   */
+  void Server::run_receiver() {
+    ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
+    while (true) {
+      esp_task_wdt_reset();
+
+      fd_set readable;
+      FD_ZERO(&readable);
+      int highest = -1;
+      for (auto& port : ports) {
+        if (port.socket < 0)
+          continue;
+        FD_SET(port.socket, &readable);
+        highest = std::max(highest, port.socket);
+      }
+
+      timeval timeout{.tv_sec = 1, .tv_usec = 0};
+      int ready = select(highest + 1, &readable, nullptr, nullptr, &timeout);
+      if (ready < 0)
+        vTaskDelay(pdMS_TO_TICKS(10));
+      if (ready <= 0)
+        continue;
+      for (auto& port : ports)
+        if (port.socket >= 0 && FD_ISSET(port.socket, &readable))
+          receive(port);
+      xTaskNotifyGive(worker);
+    }
+  }
+
+  // takes all waiting messages
   void Server::receive(Port& port) {
     u8 buffer[64];
     sockaddr_in peer    = {};
@@ -130,14 +166,21 @@ namespace visca {
       int length = recvfrom(port.socket, buffer, sizeof(buffer), MSG_DONTWAIT, (sockaddr*) &peer, &peer_size);
       if (length < 0)
         return;
-      if (auto packet = gateway::parse_packet(buffer, length))
-        port.inbox.push({packet->type, std::move(packet->payload), u64(peer.sin_addr.s_addr) << 16 | peer.sin_port,
+      auto packet = gateway::parse_packet(buffer, length);
+      if (!packet)
+        continue;
+      std::lock_guard guard(inbox_lock);
+      port.inbox.push({packet->type, std::move(packet->payload), u64(peer.sin_addr.s_addr) << 16 | peer.sin_port,
                          {packet->sequence}, uint32_t(esp_timer_get_time() / 1000)});
     }
   }
 
   void Server::serve(Port& port) {
-    auto message = port.inbox.pop();
+    std::optional<gateway::Message> message;
+    {
+      std::lock_guard guard(inbox_lock);
+      message = port.inbox.pop();
+    }
     if (!message)
       return;
 
@@ -173,32 +216,27 @@ namespace visca {
     // restarts the board if this loop ever gets stuck
     ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
 
+    worker       = xTaskGetCurrentTaskHandle();
+    auto created = xTaskCreate([](void* s) { ((Server*) s)->run_receiver(); }, "visca:rx", 4096, this, 11, nullptr);
+    ESP_ERROR_CHECK(created == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+
     while (true) {
       esp_task_wdt_reset();
 
-      fd_set readable;
-      FD_ZERO(&readable);
-      int highest = -1;
-      bool busy   = false;
-      for (auto& port : ports) {
-        if (port.socket < 0)
-          continue;
-        FD_SET(port.socket, &readable);
-        highest = std::max(highest, port.socket);
-        busy |= !port.inbox.empty();
+      bool busy = false;
+      {
+        std::lock_guard guard(inbox_lock);
+        for (auto& port : ports)
+          busy |= !port.inbox.empty();
       }
-
-      timeval timeout{.tv_sec = 0, .tv_usec = busy ? 0 : 100000};
-      select(highest + 1, &readable, nullptr, nullptr, &timeout);
+      if (!busy)
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100)); // until something arrives
 
       // one message per port and round, so a busy port cannot starve the others
       for (u32 i = 0; i < port_count; i++) {
         auto& port = ports[i];
         if (port.socket < 0)
           continue;
-        for (auto& p : ports) // also in between, an exchange with a camera takes a while
-          if (p.socket >= 0)
-            receive(p);
         serve(port);
         port.camera->tick();
         if (port.camera->is_online() != port.online) {
