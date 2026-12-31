@@ -1,7 +1,7 @@
 # Befehle: Middle Control → Cisco/Tandberg PrecisionHD 1080p 12x
 
 Quellen: Mitschnitt `mitschnitt-middle-control.jsonl` (Middle Control unter Windows, 343 Befehle)
-und Cisco-Handbuch D14640.17. Mit einer echten Kamera ist noch nichts davon getestet.
+und Cisco-Handbuch D14640.17. Messungen an echten Kameras stehen am Ende.
 Adressbyte `81` und Ende `ff` sind weggelassen.
 
 ## Transport
