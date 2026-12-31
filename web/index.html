@@ -46,10 +46,12 @@ VISCA-over-IP-Kameras, z.&nbsp;B. für Middle Control.</p>
 </ol>
 <p>Erscheint kein Anschluss, fehlt meist der Treiber für den USB-Baustein, oder ein anderes Programm benutzt den Anschluss.</p>
 
-<h2>Adressen einstellen</h2>
-<p>Nur beim ersten Mal nötig. Danach verbinden, <strong>Logs &amp; Console</strong> öffnen und die Adresse von Kamera 1
-eingeben. Die Kameras 2 bis 4 bekommen die drei folgenden Adressen.</p>
-<pre>config set visca:ip:base 192.168.178.201 -s
+<h2>Name und Adressen einstellen</h2>
+<p>Nur beim ersten Mal nötig. Danach verbinden, <strong>Logs &amp; Console</strong> öffnen und die Zeilen
+einzeln eingeben, mit eigenem Namen und der Adresse von Kamera 1. Die Kameras 2 bis 4 bekommen die drei folgenden Adressen.
+<strong>Erst nach <code>restart</code> gelten die neuen Werte.</strong></p>
+<pre>config set hal:sname PTZ-01 -s
+config set visca:ip:base 192.168.178.201 -s
 restart</pre>
 <p>Die vier Adressen müssen zum eigenen Netz passen, frei sein und außerhalb des DHCP-Bereichs liegen. Der Port ist 52381
 (UDP).</p>

@@ -9,17 +9,33 @@ Ein MQTT-Broker oder ein Bridge-Skript ist nicht nötig.
 Am einfachsten im Browser (Chrome, Edge, Firefox): <https://theeinfachfelix.github.io/delta-visca-ip-gateway/>. Adressen und
 Presets bleiben bei einem Update erhalten, solange „Erase device“ nicht angekreuzt ist.
 
-## Adressen
+## Einrichten
 
-Jeder Port hat eine eigene IP-Adresse, UDP-Port 52381. Die Adresse von Kamera 1 wird über die serielle Konsole
-(115200 Baud) gesetzt, die anderen folgen direkt darauf:
+Über die serielle Konsole mit 115200 Baud, z. B. auf der Seite zum Aufspielen unter „Logs & Console“. Jede Zeile einzeln
+eingeben:
 
-    config set visca:ip:base 192.168.178.201 -s
+    config set hal:sname PTZ-02 -s
+    config set visca:ip:base 192.168.178.205 -s
     restart
 
-Der Block muss außerhalb des DHCP-Bereichs liegen. Eine andere Netzmaske als 255.255.255.0 steht in `visca:ip:mask`.
-Das Board selbst bekommt zusätzlich eine Adresse per DHCP. Ohne `visca:ip:base` ist nur Kamera 1 unter dieser
-DHCP-Adresse erreichbar.
+**Erst nach `restart` gelten die neuen Werte.**
+
+| Einstellung | Bedeutung |
+|---|---|
+| `hal:sname` | Name der Platine. Im Netzwerk (z. B. in der FRITZ!Box) heißt sie dann `visca-PTZ-02`. Ohne Namen steht dort die Chip-Nummer |
+| `visca:ip:base` | Adresse von Kamera 1. Die Kameras 2 bis 4 bekommen die drei folgenden, hier also .205 bis .208 |
+| `visca:ip:mask` | Netzmaske, nur nötig, wenn sie nicht 255.255.255.0 ist |
+| `hardware:type` | **nicht nötig**, diese Firmware ist fest für die Platine gebaut und liest den Wert nicht. Er kann aus der ursprünglichen Firmware visca-esp noch vorhanden sein und wird so gesetzt: `config set hardware:type dc:visca:esp:eth -s` |
+
+Weitere Befehle:
+
+    config list                 alle Einstellungen anzeigen
+    config delete mqtt:uri      eine Einstellung löschen, MQTT wird nicht mehr benutzt
+    version                     Version der Firmware
+
+Die vier Adressen müssen frei sein und außerhalb des DHCP-Bereichs liegen, jede Platine braucht ihren eigenen Block. Der
+Port ist immer UDP 52381. Das Board selbst bekommt zusätzlich eine Adresse per DHCP. Ohne `visca:ip:base` ist nur Kamera 1
+unter dieser DHCP-Adresse erreichbar.
 
 LEDs je Port: grün = Kamera antwortet, gelb = Datenverkehr.
 
