@@ -508,7 +508,7 @@
       "plot": "",
       "pos_files": "",
       "specctra_dsn": "",
-      "step": "",
+      "step": "visca-2port.step",
       "svg": "",
       "vrml": ""
     },

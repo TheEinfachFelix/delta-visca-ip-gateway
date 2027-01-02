@@ -1,0 +1,40 @@
+12-31 17:39:29 com_github_MitjaNemec_ReplicateLayout.action_replicate_layout 409:Plugin executed on: 'win32'
+12-31 17:39:29 com_github_MitjaNemec_ReplicateLayout.action_replicate_layout 410:Plugin executed with python version: '3.11.5 (main, Jun 15 2025, 06:45:45) [MSC v.1942 64 bit (AMD64)]'
+12-31 17:39:29 com_github_MitjaNemec_ReplicateLayout.action_replicate_layout 411:KiCad build version: 9.0.4
+12-31 17:39:29 com_github_MitjaNemec_ReplicateLayout.action_replicate_layout 412:Plugin version: 4.0.3
+12-31 17:39:29 com_github_MitjaNemec_ReplicateLayout.action_replicate_layout 413:Frame repr: <wx._core.Frame object at 0x0000023F0667C4C0>
+12-31 17:39:29 com_github_MitjaNemec_ReplicateLayout.action_replicate_layout 437:Preparing replicator with J3 as a reference
+12-31 17:39:29 com_github_MitjaNemec_ReplicateLayout.replicate_layout 117:getting a list of all footprints on board
+12-31 17:39:29 com_github_MitjaNemec_ReplicateLayout.action_replicate_layout 485:source anchor footprint is 'J3'
+Located on: ['/Kamera 1/']
+With filenames: ['kamera.kicad_sch']
+With sheet_id:['/Kamera 1/']
+12-31 17:39:29 com_github_MitjaNemec_ReplicateLayout.action_replicate_layout 492:Corresponding footprints are 
+[('J3', ['/Kamera 1/']), ('J4', ['/Kamera 2/'])]
+12-31 17:39:29 com_github_MitjaNemec_ReplicateLayout.action_replicate_layout 504:Showing dialog
+12-31 17:39:30 com_github_MitjaNemec_ReplicateLayout.replicate_layout 472:constructing a list of sheets suitable for replication on level:'/Kamera 1/', file:'kamera.kicad_sch'
+12-31 17:39:30 com_github_MitjaNemec_ReplicateLayout.replicate_layout 509:suitable sheets are:[['/Kamera 2/']]
+12-31 17:39:30 com_github_MitjaNemec_ReplicateLayout.replicate_layout 1512:Level selected: ['/Kamera 1/']
+12-31 17:39:30 com_github_MitjaNemec_ReplicateLayout.replicate_layout 1336:Filtering list of tracks
+12-31 17:39:30 com_github_MitjaNemec_ReplicateLayout.action_replicate_layout 510:Toolbar position: wx.Point(-34, -4)
+12-31 17:39:30 com_github_MitjaNemec_ReplicateLayout.action_replicate_layout 515:Dialog position: wx.Point(-473, -4)
+12-31 17:39:34 com_github_MitjaNemec_ReplicateLayout.replicate_layout 472:constructing a list of sheets suitable for replication on level:'/Kamera 1/', file:'kamera.kicad_sch'
+12-31 17:39:34 com_github_MitjaNemec_ReplicateLayout.replicate_layout 509:suitable sheets are:[['/Kamera 2/']]
+12-31 17:39:34 com_github_MitjaNemec_ReplicateLayout.replicate_layout 1512:Level selected: ['/Kamera 1/']
+12-31 17:39:34 com_github_MitjaNemec_ReplicateLayout.replicate_layout 1336:Filtering list of tracks
+12-31 17:39:35 com_github_MitjaNemec_ReplicateLayout.replicate_layout 472:constructing a list of sheets suitable for replication on level:'/Kamera 1/', file:'kamera.kicad_sch'
+12-31 17:39:35 com_github_MitjaNemec_ReplicateLayout.replicate_layout 509:suitable sheets are:[['/Kamera 2/']]
+12-31 17:39:35 com_github_MitjaNemec_ReplicateLayout.action_replicate_layout 248:Replicating layout
+12-31 17:39:35 com_github_MitjaNemec_ReplicateLayout.replicate_layout 288:Starting replication of sheets: [['/Kamera 2/']]
+on level: ['/Kamera 1/']
+with tracks=True, zone=True, text=True, text=True, intersecting=True, remove=False, locked footprints=False, group_only=False
+12-31 17:39:35 root 340:updating GUI message: 'Preparing for replication'
+12-31 17:39:35 root 345:updating GUI with: 0
+12-31 17:39:35 com_github_MitjaNemec_ReplicateLayout.replicate_layout 358:Getting the list of source footprints
+12-31 17:39:35 root 345:updating GUI with: 0
+12-31 17:39:35 com_github_MitjaNemec_ReplicateLayout.replicate_layout 368:Getting the list of all the remaining footprints
+12-31 17:39:35 com_github_MitjaNemec_ReplicateLayout.replicate_layout 375:Getting source tracks
+12-31 17:39:35 com_github_MitjaNemec_ReplicateLayout.replicate_layout 1336:Filtering list of tracks
+12-31 17:39:35 com_github_MitjaNemec_ReplicateLayout.replicate_layout 379:Getting source zones
+12-31 17:39:35 com_github_MitjaNemec_ReplicateLayout.replicate_layout 383:Getting source text items
+12-31 17:39:35 com_github_MitjaNemec_ReplicateLayout.replicate_layout 387:Getting source drawing items

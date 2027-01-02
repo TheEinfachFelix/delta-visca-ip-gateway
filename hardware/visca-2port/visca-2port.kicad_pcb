@@ -17235,6 +17235,26 @@
 			)
 		)
 	)
+	(gr_text_box "TODO:\n- Breite max 87,6mm\n- Cam Ports Tauschen und beschriften. \n	Aktuell: usbc - Port 1 - Port 2\n	Soll: usbc - Port 2 - Port 1"
+		(start 181 62.5)
+		(end 252.5 83.5)
+		(margins 1.0025 1.0025 1.0025 1.0025)
+		(layer "User.1")
+		(uuid "fb9ceac6-2173-40fa-9507-66812ffc7690")
+		(effects
+			(font
+				(size 1.5 1.5)
+				(thickness 0.3)
+				(bold yes)
+			)
+			(justify left top)
+		)
+		(border yes)
+		(stroke
+			(width 0.2)
+			(type solid)
+		)
+	)
 	(segment
 		(start 158 56.5)
 		(end 158 48.632323)
